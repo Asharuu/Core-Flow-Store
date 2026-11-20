@@ -1,14 +1,14 @@
 USE uts_pbd_026;
 
 CREATE TABLE satuan (
-    idsatuan INT,
+    idsatuan INT AUTO_INCREMENT,
     nama_satuan VARCHAR(45),
     status TINYINT,
     PRIMARY KEY (idsatuan)
 );
 
 CREATE TABLE vendor (
-    idvendor INT,
+    idvendor INT AUTO_INCREMENT,
     nama_vendor VARCHAR(100),
     badan_hukum CHAR(1),
     status CHAR(1),
@@ -16,13 +16,13 @@ CREATE TABLE vendor (
 );
 
 CREATE TABLE role (
-    idrole INT,
+    idrole INT AUTO_INCREMENT,
     nama_role VARCHAR(100),
     PRIMARY KEY (idrole)
 );
 
 CREATE TABLE user (
-    iduser INT,
+    iduser INT AUTO_INCREMENT,
     username VARCHAR(45),
     password VARCHAR(100),
     idrole INT,
@@ -31,7 +31,7 @@ CREATE TABLE user (
 );
 
 CREATE TABLE barang (
-    idbarang INT,
+    idbarang INT AUTO_INCREMENT,
     jenis CHAR(1),
     nama VARCHAR(45),
     idsatuan INT,
@@ -42,51 +42,49 @@ CREATE TABLE barang (
 );
 
 CREATE TABLE kartu_stok (
-    idkartu_stok INT,
+    idkartu_stok INT AUTO_INCREMENT,
     jenis_transaksi CHAR(1),
-    masuk INT,
-    keluar INT,
+    masuk INT DEFAULT 0,
+    keluar INT DEFAULT 0,
     stock INT,
-    created_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     idtransaksi INT,
     idbarang INT,
     PRIMARY KEY (idkartu_stok),
     FOREIGN KEY (idbarang) REFERENCES barang (idbarang)
 );
 
-ALTER TABLE kartu_stok
-	MODIFY idkartu_stok INT;
-
 CREATE TABLE margin_penjualan (
-    idmargin_penjualan INT,
-    created_at TIMESTAMP,
+    idmargin_penjualan INT AUTO_INCREMENT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     persen DOUBLE,
     status TINYINT,
     iduser INT,
-    updated_at TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (idmargin_penjualan),
     FOREIGN KEY (iduser) REFERENCES user (iduser)
 );
 
 CREATE TABLE pengadaan (
-    idpengadaan BIGINT,
-    timestamp TIMESTAMP,
+    idpengadaan BIGINT AUTO_INCREMENT,
+    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     user_iduser INT,
-    status CHAR(1),
+    status CHAR(1) DEFAULT 'P',
     vendor_idvendor INT,
-    subtotal_nilai INT,
-    ppn INT,
-    total_nilai INT,
+    subtotal_nilai INT DEFAULT 0,
+    ppn INT DEFAULT 0,
+    total_nilai INT DEFAULT 0,
     PRIMARY KEY (idpengadaan),
     FOREIGN KEY (user_iduser) REFERENCES user (iduser),
     FOREIGN KEY (vendor_idvendor) REFERENCES vendor (idvendor)
 );
 
 CREATE TABLE detail_pengadaan (
-    iddetail_pengadaan BIGINT,
+    iddetail_pengadaan BIGINT AUTO_INCREMENT,
     harga_satuan INT,
     jumlah INT,
     sub_total INT,
+    sisa INT NOT NULL DEFAULT 0,
     idbarang INT,
     idpengadaan BIGINT,
     PRIMARY KEY (iddetail_pengadaan),
@@ -95,9 +93,9 @@ CREATE TABLE detail_pengadaan (
 );
 
 CREATE TABLE penerimaan (
-    idpenerimaan BIGINT,
-    created_at TIMESTAMP,
-    status CHAR(1),
+    idpenerimaan BIGINT AUTO_INCREMENT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    status CHAR(1) DEFAULT 'A',
     idpengadaan BIGINT,
     iduser INT,
     PRIMARY KEY (idpenerimaan),
@@ -106,7 +104,7 @@ CREATE TABLE penerimaan (
 );
 
 CREATE TABLE detail_penerimaan (
-    iddetail_penerimaan BIGINT,
+    iddetail_penerimaan BIGINT AUTO_INCREMENT,
     idpenerimaan BIGINT,
     barang_idbarang INT,
     jumlah_terima INT,
@@ -118,8 +116,8 @@ CREATE TABLE detail_penerimaan (
 );
 
 CREATE TABLE retur (
-    idretur BIGINT,
-    created_at TIMESTAMP,
+    idretur BIGINT AUTO_INCREMENT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     idpenerimaan BIGINT,
     idpengadaan BIGINT,
     iduser INT,
@@ -130,7 +128,7 @@ CREATE TABLE retur (
 );
 
 CREATE TABLE detail_retur (
-    iddetail_retur INT,
+    iddetail_retur INT AUTO_INCREMENT,
     jumlah INT,
     alasan VARCHAR(200),
     idretur BIGINT,
@@ -141,11 +139,11 @@ CREATE TABLE detail_retur (
 );
 
 CREATE TABLE penjualan (
-    idpenjualan INT,
-    created_at TIMESTAMP,
-    subtotal_nilai INT,
-    ppn INT,
-    total_nilai INT,
+    idpenjualan INT AUTO_INCREMENT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    subtotal_nilai INT DEFAULT 0,
+    ppn INT DEFAULT 0,
+    total_nilai INT DEFAULT 0,
     iduser INT,
     idmargin_penjualan INT,
     PRIMARY KEY (idpenjualan),
@@ -154,7 +152,7 @@ CREATE TABLE penjualan (
 );
 
 CREATE TABLE detail_penjualan (
-    iddetail_penjualan BIGINT,
+    iddetail_penjualan BIGINT AUTO_INCREMENT,
     harga_satuan INT,
     jumlah INT,
     subtotal INT,

@@ -19,7 +19,7 @@ try {
     $errorMsg = htmlspecialchars($e->getMessage());
     die("
     <div style='background:#fecdd3; border:3px solid #881337; padding:2rem; font-family:sans-serif; max-width:600px; margin:3rem auto;'>
-        <h2 style='color:#881337; margin-top:0;'>⚠️ Gagal Terhubung ke MariaDB Laragon</h2>
+        <h2 style='color:#881337; margin-top:0;'>Gagal Terhubung ke MariaDB Laragon</h2>
         <p>Pastikan servis <strong>MySQL</strong> di Laragon sudah di-klik <strong>Start</strong> dan database <code>{$db_name}</code> sudah ada.</p>
         <p><small style='color:#881337;'>Pesan Error: {$errorMsg}</small></p>
     </div>

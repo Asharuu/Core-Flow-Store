@@ -42,15 +42,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 throw new Exception("Stok gudang saat ini ({$item['cur_stock']}) tidak mencukupi untuk diretur sebanyak {$jumlah} unit.");
             }
 
-            $idretur = getNextId($pdo, 'retur', 'idretur');
-            $iddetail_retur = getNextId($pdo, 'detail_retur', 'iddetail_retur');
             $iduser = $_SESSION['user']['iduser'] ?? 3;
 
-            $stmtRetur = $pdo->prepare("INSERT INTO retur (idretur, created_at, idpenerimaan, idpengadaan, iduser) VALUES (?, NOW(), ?, ?, ?)");
-            $stmtRetur->execute([$idretur, $item['idpenerimaan'], $item['idpengadaan'], $iduser]);
+            $stmtRetur = $pdo->prepare("INSERT INTO retur (created_at, idpenerimaan, idpengadaan, iduser) VALUES (NOW(), ?, ?, ?)");
+            $stmtRetur->execute([$item['idpenerimaan'], $item['idpengadaan'], $iduser]);
+            $idretur = (int)$pdo->lastInsertId();
 
-            $stmtDetRetur = $pdo->prepare("INSERT INTO detail_retur (iddetail_retur, jumlah, alasan, idretur, iddetail_penerimaan) VALUES (?, ?, ?, ?, ?)");
-            $stmtDetRetur->execute([$iddetail_retur, $jumlah, $alasan, $idretur, $iddetail_penerimaan]);
+            $stmtDetRetur = $pdo->prepare("INSERT INTO detail_retur (jumlah, alasan, idretur, iddetail_penerimaan) VALUES (?, ?, ?, ?)");
+            $stmtDetRetur->execute([$jumlah, $alasan, $idretur, $iddetail_penerimaan]);
 
             $pdo->commit();
             $success = "Retur #{$idretur} untuk \"{$item['nama_barang']}\" ({$jumlah} unit) berhasil dicatat dan stok gudang telah diperbarui.";
@@ -99,63 +98,60 @@ $returHistory = $pdo->query("
 ?>
 
 <div class="c-card-header" style="margin-bottom: var(--space-md);">
-  <div>
-    <div class="mono" style="color: var(--color-accent-2); font-size: 0.75rem;">LOGISTIK &amp; PENGEMBALIAN BARANG</div>
-    <h1 class="dsp" style="font-size: 2.2rem; margin: 0;">Retur Barang ke Vendor</h1>
-  </div>
+  <h1 class="dsp page-title">Retur Barang ke Vendor</h1>
   <span class="mono badge badge-outflow">Petugas: <?= htmlspecialchars($currentUser['username']) ?></span>
 </div>
 
 <?php if ($success): ?>
-  <div class="c-card c-card--mustard" style="margin-bottom:var(--space-md);">
-    <strong>✓ Sukses:</strong> <?= htmlspecialchars($success) ?>
+  <div class="c-card c-card--mustard" role="status" style="margin-bottom:var(--space-md);">
+    <strong>Berhasil:</strong> <?= htmlspecialchars($success) ?>
   </div>
 <?php endif; ?>
 
 <?php if ($error): ?>
-  <div class="c-card" style="background:#fecdd3; border-color:#881337; color:#881337; margin-bottom:var(--space-md);">
-    <strong>Perhatian:</strong> <?= htmlspecialchars($error) ?>
+  <div class="c-card c-card--error" role="alert" style="margin-bottom:var(--space-md);">
+    <strong>Gagal:</strong> <?= htmlspecialchars($error) ?>
   </div>
 <?php endif; ?>
 
-<div class="c-card" style="margin-bottom: var(--space-xl); background: var(--color-paper-2);">
+<div class="c-card c-card--paper2" style="margin-bottom: var(--space-xl);">
   <h2 class="c-card-title" style="margin-bottom: var(--space-md);">Catat Pengembalian (Retur) Barang</h2>
 
   <?php if (empty($penerimaanItems)): ?>
     <p style="margin: 0; color: var(--color-muted); font-size: var(--text-sm);">
-      Belum ada penerimaan barang di gudang yang dapat diajukan retur. Silakan terima barang dari pengadaan terlebih dahulu.
+      Belum ada penerimaan barang di gudang yang dapat diretur. Catat penerimaan barang terlebih dahulu.
     </p>
   <?php else: ?>
     <form method="POST" action="retur.php">
       <input type="hidden" name="action" value="buat_retur">
 
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-md);">
-        <div class="form-group" style="grid-column: span 2;">
-          <label class="form-label">Pilih Dokumen Penerimaan &amp; Barang</label>
-          <select name="iddetail_penerimaan" class="form-control" required>
+      <div class="form-grid">
+        <div class="form-group form-grid-wide">
+          <label for="retur-dokumen" class="form-label">Dokumen Penerimaan &amp; Barang</label>
+          <select id="retur-dokumen" name="iddetail_penerimaan" class="form-control" required>
             <?php foreach ($penerimaanItems as $pi):
               $sisaRetur = max(0, (int)$pi['jumlah_terima'] - (int)$pi['sudah_diretur']);
             ?>
               <option value="<?= $pi['iddetail_penerimaan'] ?>" <?= $pi['idpenerimaan'] == $preselectedPenerimaan ? 'selected' : '' ?> <?= $sisaRetur <= 0 ? 'disabled' : '' ?>>
-                Terima #<?= $pi['idpenerimaan'] ?> (Pengadaan #<?= $pi['idpengadaan'] ?>) — <?= htmlspecialchars($pi['nama_barang'] ?? '-') ?> · <?= htmlspecialchars($pi['nama_vendor'] ?? '-') ?> (Diterima: <?= $pi['jumlah_terima'] ?>, Bisa Diretur: <?= $sisaRetur ?> <?= htmlspecialchars($pi['nama_satuan'] ?? 'Unit') ?>)
+                Terima #<?= $pi['idpenerimaan'] ?> (PO #<?= $pi['idpengadaan'] ?>): <?= htmlspecialchars($pi['nama_barang'] ?? '-') ?> | <?= htmlspecialchars($pi['nama_vendor'] ?? '-') ?> (Diterima: <?= $pi['jumlah_terima'] ?>, Bisa Diretur: <?= $sisaRetur ?> <?= htmlspecialchars($pi['nama_satuan'] ?? 'Unit') ?>)
               </option>
             <?php endforeach; ?>
           </select>
         </div>
 
         <div class="form-group">
-          <label class="form-label">Jumlah Diretur (Qty)</label>
-          <input type="number" name="jumlah" class="form-control" value="1" min="1" required>
+          <label for="retur-jumlah" class="form-label">Jumlah Diretur (Qty)</label>
+          <input type="number" id="retur-jumlah" name="jumlah" class="form-control" value="1" min="1" required>
         </div>
 
         <div class="form-group">
-          <label class="form-label">Alasan Pengembalian</label>
-          <input type="text" name="alasan" class="form-control" placeholder="Contoh: Kemasan rusak saat pengiriman" maxlength="200" required>
+          <label for="retur-alasan" class="form-label">Alasan Pengembalian</label>
+          <input type="text" id="retur-alasan" name="alasan" class="form-control" placeholder="Contoh: Kemasan rusak" maxlength="200" required>
         </div>
       </div>
 
       <button type="submit" class="btn btn-primary" style="margin-top: var(--space-sm);">
-        Simpan Retur Barang &rarr;
+        Simpan Retur Barang
       </button>
     </form>
   <?php endif; ?>

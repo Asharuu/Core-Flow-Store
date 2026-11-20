@@ -39,12 +39,12 @@ if (isset($roleMapping[$role])) {
             $userData = $stmtUser->fetch();
 
             if (!$userData) {
-                $iduser = getNextId($pdo, 'user', 'iduser');
                 $username = strtolower(preg_replace('/[^a-zA-Z0-9]/', '_', $roleData['nama_role']));
-                $username = trim($username, '_') ?: 'user_' . $iduser;
+                $username = trim($username, '_') ?: 'user_role';
                 $password = $username . '123';
-                $stmtInsert = $pdo->prepare("INSERT INTO user (iduser, username, password, idrole) VALUES (?, ?, ?, ?)");
-                $stmtInsert->execute([$iduser, $username, $password, $roleData['idrole']]);
+                $stmtInsert = $pdo->prepare("INSERT INTO user (username, password, idrole) VALUES (?, ?, ?)");
+                $stmtInsert->execute([$username, $password, $roleData['idrole']]);
+                $iduser = (int)$pdo->lastInsertId();
                 $userData = [
                     'iduser'   => $iduser,
                     'username' => $username,

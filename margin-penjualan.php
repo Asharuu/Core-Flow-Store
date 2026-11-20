@@ -27,10 +27,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $error = 'Persentase margin harus lebih besar dari 0!';
     } else {
         try {
-            $idm = getNextId($pdo, 'margin_penjualan', 'idmargin_penjualan');
             $iduser = $_SESSION['user']['iduser'] ?? 1;
-            $stmt = $pdo->prepare("INSERT INTO margin_penjualan (idmargin_penjualan, persen, status, iduser, created_at, updated_at) VALUES (?, ?, 0, ?, NOW(), NOW())");
-            $stmt->execute([$idm, $persen, $iduser]);
+            $stmt = $pdo->prepare("INSERT INTO margin_penjualan (persen, status, iduser, created_at, updated_at) VALUES (?, 0, ?, NOW(), NOW())");
+            $stmt->execute([$persen, $iduser]);
             $success = "Skema margin baru ({$persen}%) berhasil ditambahkan!";
         } catch (Exception $e) {
             $error = 'Gagal menambah margin: ' . $e->getMessage();
@@ -103,53 +102,50 @@ $currentActive = getActiveMargin($pdo);
 ?>
 
 <div class="c-card-header" style="margin-bottom: var(--space-md);">
-  <div>
-    <div class="mono" style="color: var(--color-accent-2); font-size: 0.75rem;">PENGATURAN HARGA &amp; KEBIJAKAN LABA</div>
-    <h1 class="dsp" style="font-size: 2.2rem; margin: 0;">Margin Penjualan Toko</h1>
-  </div>
+  <h1 class="dsp page-title">Margin Penjualan Toko</h1>
   <span class="mono badge badge-inflow">Margin Aktif Kasir: <?= $currentActive ?>%</span>
 </div>
 
 <?php if ($success): ?>
-  <div class="c-card c-card--mustard" style="margin-bottom:var(--space-md);">
-    <strong>✓ Sukses:</strong> <?= htmlspecialchars($success) ?>
+  <div class="c-card c-card--mustard" role="status" style="margin-bottom:var(--space-md);">
+    <strong>Berhasil:</strong> <?= htmlspecialchars($success) ?>
   </div>
 <?php endif; ?>
 
 <?php if ($error): ?>
-  <div class="c-card" style="background:#fecdd3; border-color:#881337; color:#881337; margin-bottom:var(--space-md);">
-    <strong>Perhatian:</strong> <?= htmlspecialchars($error) ?>
+  <div class="c-card c-card--error" role="alert" style="margin-bottom:var(--space-md);">
+    <strong>Gagal:</strong> <?= htmlspecialchars($error) ?>
   </div>
 <?php endif; ?>
 
 <?php if ($editMargin): ?>
   <div class="c-card c-card--mustard" style="margin-bottom: var(--space-xl); border: 2px solid var(--color-ink);">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-sm);">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-sm); margin-bottom:var(--space-sm);">
       <h2 class="c-card-title">Edit Tarif Margin #<?= $editMargin['idmargin_penjualan'] ?></h2>
       <a href="margin-penjualan.php" class="btn btn-sm btn-secondary">Batal</a>
     </div>
 
-    <form method="POST" action="margin-penjualan.php" style="display:flex; flex-wrap:wrap; gap:var(--space-md); align-items:flex-end;">
+    <form method="POST" action="margin-penjualan.php" class="filter-row">
       <input type="hidden" name="action" value="update_margin">
       <input type="hidden" name="idmargin_penjualan" value="<?= $editMargin['idmargin_penjualan'] ?>">
 
-      <div class="form-group" style="margin:0; width:260px;">
-        <label class="form-label">Persentase Laba / Margin (%)</label>
-        <input type="number" name="persen" step="0.1" class="form-control" value="<?= $editMargin['persen'] ?>" required>
+      <div class="form-group filter-field" style="margin:0; max-width:300px;">
+        <label for="edit-persen-margin" class="form-label">Persentase Laba / Margin (%)</label>
+        <input type="number" id="edit-persen-margin" name="persen" step="0.1" class="form-control" value="<?= $editMargin['persen'] ?>" required>
       </div>
-      <button type="submit" class="btn btn-secondary">Simpan Perubahan &rarr;</button>
+      <button type="submit" class="btn btn-secondary">Simpan Perubahan</button>
     </form>
   </div>
 <?php else: ?>
-  <div class="c-card" style="margin-bottom: var(--space-xl); background: var(--color-paper-2);">
+  <div class="c-card c-card--paper2" style="margin-bottom: var(--space-xl);">
     <h2 class="c-card-title" style="margin-bottom: var(--space-md);">Tambah Skema Tarif Baru</h2>
-    <form method="POST" action="margin-penjualan.php" style="display:flex; flex-wrap:wrap; gap:var(--space-md); align-items:flex-end;">
+    <form method="POST" action="margin-penjualan.php" class="filter-row">
       <input type="hidden" name="action" value="tambah_margin">
-      <div class="form-group" style="margin:0; width:260px;">
-        <label class="form-label">Persentase Laba / Margin (%)</label>
-        <input type="number" name="persen" step="0.1" class="form-control" placeholder="Contoh: 18.5" required>
+      <div class="form-group filter-field" style="margin:0; max-width:300px;">
+        <label for="add-persen-margin" class="form-label">Persentase Laba / Margin (%)</label>
+        <input type="number" id="add-persen-margin" name="persen" step="0.1" class="form-control" placeholder="Contoh: 18.5" required>
       </div>
-      <button type="submit" class="btn btn-primary">Simpan Skema Margin &rarr;</button>
+      <button type="submit" class="btn btn-primary">Simpan Skema Margin</button>
     </form>
   </div>
 <?php endif; ?>
@@ -173,38 +169,44 @@ $currentActive = getActiveMargin($pdo);
         </tr>
       </thead>
       <tbody>
-        <?php foreach ($margins as $m): ?>
-          <tr style="<?= $m['status'] == 1 ? 'background:var(--color-paper-2); font-weight:bold;' : '' ?>">
-            <td class="mono">#<?= $m['idmargin_penjualan'] ?></td>
-            <td><strong style="font-size:1.25rem;"><?= $m['persen'] ?>%</strong></td>
-            <td>
-              <span class="mono badge <?= $m['status'] == 1 ? 'badge-inflow' : 'badge' ?>">
-                <?= $m['status'] == 1 ? '✓ Digunakan di Kasir' : 'Tidak Aktif' ?>
-              </span>
-            </td>
-            <td class="mono"><?= htmlspecialchars($m['username'] ?? 'admin') ?></td>
-            <td class="mono"><?= $m['updated_at'] ?></td>
-            <td style="text-align:center; white-space:nowrap;">
-              <?php if ($m['status'] != 1): ?>
-                <a href="margin-penjualan.php?aktifkan=<?= $m['idmargin_penjualan'] ?>" class="btn btn-sm btn-primary" title="Aktifkan Tarif">
-                  Aktifkan
-                </a>
-              <?php else: ?>
-                <span class="mono" style="color:var(--color-accent-2); font-weight:800; padding:0.2rem 0.5rem;">[Aktif]</span>
-              <?php endif; ?>
+        <?php if (empty($margins)): ?>
+          <tr><td colspan="6" style="text-align:center; padding:1.5rem;">Belum ada skema margin penjualan. Tambahkan skema baru melalui formulir di atas.</td></tr>
+        <?php else: ?>
+          <?php foreach ($margins as $m): ?>
+            <tr style="<?= $m['status'] == 1 ? 'background:var(--color-paper-2); font-weight:bold;' : '' ?>">
+              <td class="mono">#<?= $m['idmargin_penjualan'] ?></td>
+              <td><strong style="font-size:1.25rem;"><?= $m['persen'] ?>%</strong></td>
+              <td>
+                <span class="mono badge <?= $m['status'] == 1 ? 'badge-inflow' : 'badge' ?>">
+                  <?= $m['status'] == 1 ? 'Aktif (Kasir)' : 'Tidak Aktif' ?>
+                </span>
+              </td>
+              <td class="mono"><?= htmlspecialchars($m['username'] ?? 'admin') ?></td>
+              <td class="mono"><?= $m['updated_at'] ?></td>
+              <td style="text-align:center;">
+                <div class="btn-row-group">
+                  <?php if ($m['status'] != 1): ?>
+                    <a href="margin-penjualan.php?aktifkan=<?= $m['idmargin_penjualan'] ?>" class="btn btn-sm btn-primary">
+                      Aktifkan
+                    </a>
+                  <?php else: ?>
+                    <span class="mono" style="color:var(--color-accent-2); font-weight:800; padding:0.2rem 0.5rem;">[Aktif]</span>
+                  <?php endif; ?>
 
-              <a href="margin-penjualan.php?edit=<?= $m['idmargin_penjualan'] ?>" class="btn btn-sm btn-secondary" style="margin-left:0.25rem;" title="Edit Nilai">
-                Edit
-              </a>
+                  <a href="margin-penjualan.php?edit=<?= $m['idmargin_penjualan'] ?>" class="btn btn-sm btn-secondary">
+                    Edit
+                  </a>
 
-              <?php if ($m['status'] != 1): ?>
-                <a href="margin-penjualan.php?hapus=<?= $m['idmargin_penjualan'] ?>" class="btn btn-sm btn-danger" style="margin-left:0.25rem;" onclick="return confirm('Hapus skema margin <?= $m['persen'] ?>%?')" title="Hapus">
-                  Hapus
-                </a>
-              <?php endif; ?>
-            </td>
-          </tr>
-        <?php endforeach; ?>
+                  <?php if ($m['status'] != 1): ?>
+                    <a href="margin-penjualan.php?hapus=<?= $m['idmargin_penjualan'] ?>" class="btn btn-sm btn-danger" title="Hapus skema margin <?= $m['persen'] ?>%">
+                      Hapus
+                    </a>
+                  <?php endif; ?>
+                </div>
+              </td>
+            </tr>
+          <?php endforeach; ?>
+        <?php endif; ?>
       </tbody>
     </table>
   </div>

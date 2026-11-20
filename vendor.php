@@ -13,9 +13,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $error = 'Nama vendor wajib diisi!';
     } else {
         try {
-            $idvendor = getNextId($pdo, 'vendor', 'idvendor');
-            $stmt = $pdo->prepare("INSERT INTO vendor (idvendor, nama_vendor, badan_hukum, status) VALUES (?, ?, ?, 'A')");
-            $stmt->execute([$idvendor, $nama, $badan]);
+            $stmt = $pdo->prepare("INSERT INTO vendor (nama_vendor, badan_hukum, status) VALUES (?, ?, 'A')");
+            $stmt->execute([$nama, $badan]);
             $success = "Vendor \"{$nama}\" berhasil ditambahkan!";
         } catch (Exception $e) {
             $error = 'Gagal menambah vendor: ' . $e->getMessage();
@@ -74,28 +73,25 @@ $vendors = $pdo->query("SELECT id, nama, badan_hukum, status
 ?>
 
 <div class="c-card-header" style="margin-bottom: var(--space-md);">
-  <div>
-    <div class="mono" style="color: var(--color-accent-2); font-size: 0.75rem;">MITRA &amp; PEMASOK</div>
-    <h1 class="dsp" style="font-size: 2.2rem; margin: 0;">Daftar Vendor Rekanan</h1>
-  </div>
+  <h1 class="dsp page-title">Data Vendor</h1>
 </div>
 
 <?php if ($success): ?>
-  <div class="c-card c-card--mustard" style="margin-bottom:var(--space-md);">
-    <strong>✓ Sukses:</strong> <?= htmlspecialchars($success) ?>
+  <div class="c-card c-card--mustard" role="status" style="margin-bottom:var(--space-md);">
+    <strong>Berhasil:</strong> <?= htmlspecialchars($success) ?>
   </div>
 <?php endif; ?>
 
 <?php if ($error): ?>
-  <div class="c-card" style="background:#fecdd3; border-color:#881337; color:#881337; margin-bottom:var(--space-md);">
-    <strong>Perhatian:</strong> <?= htmlspecialchars($error) ?>
+  <div class="c-card c-card--error" role="alert" style="margin-bottom:var(--space-md);">
+    <strong>Gagal:</strong> <?= htmlspecialchars($error) ?>
   </div>
 <?php endif; ?>
 
 <?php if ($editVendor): ?>
   <div class="c-card c-card--mustard" style="margin-bottom: var(--space-xl); border: 2px solid var(--color-ink);">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-sm);">
-      <h2 class="c-card-title">Edit Data Vendor #<?= $editVendor['idvendor'] ?></h2>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-sm); margin-bottom:var(--space-sm);">
+      <h2 class="c-card-title">Edit Vendor #<?= $editVendor['idvendor'] ?></h2>
       <a href="vendor.php" class="btn btn-sm btn-secondary">Batal</a>
     </div>
 
@@ -103,58 +99,58 @@ $vendors = $pdo->query("SELECT id, nama, badan_hukum, status
       <input type="hidden" name="action" value="update_vendor">
       <input type="hidden" name="idvendor" value="<?= $editVendor['idvendor'] ?>">
 
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:var(--space-md);">
+      <div class="form-grid">
         <div class="form-group">
-          <label class="form-label">Nama Vendor / Perusahaan</label>
-          <input type="text" name="nama_vendor" class="form-control" value="<?= htmlspecialchars($editVendor['nama_vendor']) ?>" required>
+          <label for="edit-nama-vendor" class="form-label">Nama Vendor</label>
+          <input type="text" id="edit-nama-vendor" name="nama_vendor" class="form-control" value="<?= htmlspecialchars($editVendor['nama_vendor']) ?>" required>
         </div>
         <div class="form-group">
-          <label class="form-label">Badan Hukum</label>
-          <select name="badan_hukum" class="form-control" required>
+          <label for="edit-badan-hukum" class="form-label">Badan Hukum</label>
+          <select id="edit-badan-hukum" name="badan_hukum" class="form-control" required>
             <option value="P" <?= $editVendor['badan_hukum'] === 'P' ? 'selected' : '' ?>>Perseroan Terbatas (PT)</option>
             <option value="C" <?= $editVendor['badan_hukum'] === 'C' ? 'selected' : '' ?>>Persekutuan Komanditer (CV)</option>
             <option value="U" <?= $editVendor['badan_hukum'] === 'U' ? 'selected' : '' ?>>Usaha Dagang (UD) / Perorangan</option>
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">Status Kemitraan</label>
-          <select name="status" class="form-control" required>
-            <option value="A" <?= $editVendor['status'] === 'A' ? 'selected' : '' ?>>Aktif Beroperasi</option>
+          <label for="edit-status-vendor" class="form-label">Status</label>
+          <select id="edit-status-vendor" name="status" class="form-control" required>
+            <option value="A" <?= $editVendor['status'] === 'A' ? 'selected' : '' ?>>Aktif</option>
             <option value="N" <?= $editVendor['status'] === 'N' ? 'selected' : '' ?>>Nonaktif</option>
           </select>
         </div>
       </div>
-      <button type="submit" class="btn btn-secondary" style="margin-top:var(--space-sm);">Simpan Perubahan &rarr;</button>
+      <button type="submit" class="btn btn-secondary" style="margin-top:var(--space-sm);">Simpan Perubahan</button>
     </form>
   </div>
 <?php else: ?>
-  <div class="c-card" style="margin-bottom: var(--space-xl); background: var(--color-paper-2);">
-    <h2 class="c-card-title" style="margin-bottom: var(--space-md);">Tambah Vendor / Rekanan Baru</h2>
+  <div class="c-card c-card--paper2" style="margin-bottom: var(--space-xl);">
+    <h2 class="c-card-title" style="margin-bottom: var(--space-md);">Tambah Vendor Baru</h2>
     <form method="POST" action="vendor.php">
       <input type="hidden" name="action" value="tambah_vendor">
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:var(--space-md);">
+      <div class="form-grid">
         <div class="form-group">
-          <label class="form-label">Nama Vendor / Perusahaan</label>
-          <input type="text" name="nama_vendor" class="form-control" placeholder="Contoh: PT Sumber Pangan Makmur" required>
+          <label for="add-nama-vendor" class="form-label">Nama Vendor</label>
+          <input type="text" id="add-nama-vendor" name="nama_vendor" class="form-control" placeholder="Contoh: PT Sumber Pangan Makmur" required>
         </div>
         <div class="form-group">
-          <label class="form-label">Badan Hukum</label>
-          <select name="badan_hukum" class="form-control" required>
+          <label for="add-badan-hukum" class="form-label">Badan Hukum</label>
+          <select id="add-badan-hukum" name="badan_hukum" class="form-control" required>
             <option value="P">Perseroan Terbatas (PT)</option>
             <option value="C">Persekutuan Komanditer (CV)</option>
             <option value="U">Usaha Dagang (UD) / Perorangan</option>
           </select>
         </div>
       </div>
-      <button type="submit" class="btn btn-primary" style="margin-top:var(--space-sm);">Simpan Vendor &rarr;</button>
+      <button type="submit" class="btn btn-primary" style="margin-top:var(--space-sm);">Simpan Vendor</button>
     </form>
   </div>
 <?php endif; ?>
 
 <div class="c-card">
   <div class="c-card-header">
-    <h2 class="c-card-title">Daftar Vendor Rekanan</h2>
-    <span class="mono badge badge-active"><?= count($vendors) ?> Mitra Terdaftar</span>
+    <h2 class="c-card-title">Daftar Vendor</h2>
+    <span class="mono badge badge-active"><?= count($vendors) ?> Vendor Terdaftar</span>
   </div>
 
   <div class="table-responsive">
@@ -162,40 +158,46 @@ $vendors = $pdo->query("SELECT id, nama, badan_hukum, status
       <thead>
         <tr>
           <th>ID Vendor</th>
-          <th>Nama Vendor / Perusahaan</th>
+          <th>Nama Vendor</th>
           <th>Badan Hukum</th>
-          <th>Status Kemitraan</th>
+          <th>Status</th>
           <th style="text-align:center;">Tindakan</th>
         </tr>
       </thead>
       <tbody>
-        <?php foreach ($vendors as $v): 
-          $vId = $v['id'] ?? $v['idvendor'];
-          $vNama = $v['nama'] ?? $v['nama_vendor'];
-        ?>
-          <tr style="<?= $v['status'] === 'N' ? 'opacity:0.6; background:#f5f5f5;' : '' ?>">
-            <td class="mono">#<?= $vId ?></td>
-            <td><strong><?= htmlspecialchars($vNama) ?></strong></td>
-            <td>
-              <span class="mono badge">
-                <?= $v['badan_hukum'] === 'P' ? 'PT' : ($v['badan_hukum'] === 'C' ? 'CV' : 'UD / Perorangan') ?>
-              </span>
-            </td>
-            <td>
-              <span class="mono badge <?= $v['status'] === 'A' ? 'badge-inflow' : 'badge-outflow' ?>">
-                <?= $v['status'] === 'A' ? '✓ Aktif' : 'Nonaktif' ?>
-              </span>
-            </td>
-            <td style="text-align:center; white-space:nowrap;">
-              <a href="vendor.php?edit=<?= $vId ?>" class="btn btn-sm btn-secondary" title="Edit Data Vendor">
-                Edit
-              </a>
-              <a href="vendor.php?hapus=<?= $vId ?>" class="btn btn-sm btn-danger" style="margin-left:0.25rem;" onclick="return confirm('Apakah Anda yakin ingin menghapus vendor \'<?= htmlspecialchars(addslashes($vNama)) ?>\'?')" title="Hapus Vendor">
-                Hapus
-              </a>
-            </td>
-          </tr>
-        <?php endforeach; ?>
+        <?php if (empty($vendors)): ?>
+          <tr><td colspan="5" style="text-align:center; padding:1.5rem;">Belum ada vendor terdaftar. Tambahkan vendor melalui formulir di atas.</td></tr>
+        <?php else: ?>
+          <?php foreach ($vendors as $v):
+            $vId = $v['id'] ?? $v['idvendor'];
+            $vNama = $v['nama'] ?? $v['nama_vendor'];
+          ?>
+            <tr class="<?= $v['status'] === 'N' ? 'row-inactive' : '' ?>">
+              <td class="mono">#<?= $vId ?></td>
+              <td><strong><?= htmlspecialchars($vNama) ?></strong></td>
+              <td>
+                <span class="mono badge">
+                  <?= $v['badan_hukum'] === 'P' ? 'PT' : ($v['badan_hukum'] === 'C' ? 'CV' : 'UD / Perorangan') ?>
+                </span>
+              </td>
+              <td>
+                <span class="mono badge <?= $v['status'] === 'A' ? 'badge-inflow' : 'badge-outflow' ?>">
+                  <?= $v['status'] === 'A' ? 'Aktif' : 'Nonaktif' ?>
+                </span>
+              </td>
+              <td style="text-align:center;">
+                <div class="btn-row-group">
+                  <a href="vendor.php?edit=<?= $vId ?>" class="btn btn-sm btn-secondary">
+                    Edit
+                  </a>
+                  <a href="vendor.php?hapus=<?= $vId ?>" class="btn btn-sm btn-danger" title="Hapus <?= htmlspecialchars($vNama) ?>">
+                    Hapus
+                  </a>
+                </div>
+              </td>
+            </tr>
+          <?php endforeach; ?>
+        <?php endif; ?>
       </tbody>
     </table>
   </div>

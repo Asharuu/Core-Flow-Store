@@ -34,9 +34,10 @@
   --color-paper:      oklch(92%  0.045 50);
   --color-paper-2:    oklch(88%  0.050 45);
   --color-paper-3:    oklch(82%  0.060 40);
+  --color-surface-focus: oklch(98% 0.015 50);
   --color-rule:       oklch(40%  0.18  25);
   --color-rule-2:     oklch(18%  0.08  20);
-  --color-muted:      oklch(45%  0.05  30);
+  --color-muted:      oklch(38%  0.05  30);
   --color-neutral:    oklch(35%  0.06  25);
   --color-ink-2:      oklch(28%  0.060 25);
   --color-ink:        oklch(18%  0.080 20);
@@ -49,6 +50,10 @@
   --color-warning:    oklch(75%  0.18  75);
   --color-danger:     oklch(45%  0.22  28);
   --color-focus:      oklch(40%  0.21  25);
+  --color-inflow-ink:  #14532d;
+  --color-pending-ink: #7c2d12;
+  --color-danger-bg:   #fecdd3;
+  --color-danger-ink:  #881337;
 
   --space-3xs: 0.125rem;
   --space-2xs: 0.25rem;

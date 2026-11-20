@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS detail_pengadaan (
     harga_satuan INT NOT NULL,
     jumlah INT NOT NULL,
     sub_total INT NOT NULL,
+    sisa INT NOT NULL DEFAULT 0,
     idbarang INT NOT NULL,
     idpengadaan BIGINT NOT NULL,
     CONSTRAINT fk_detpengadaan_barang FOREIGN KEY (idbarang) REFERENCES barang (idbarang),

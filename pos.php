@@ -27,6 +27,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $idmargin = $marginRow ? (int)$marginRow['idmargin_penjualan'] : 1;
             $persenMargin = $marginRow ? (float)$marginRow['persen'] : 12.5;
 
+            // Cek ketersediaan stok fisik sebelum checkout
+            foreach ($selectedItems as $idb => $qty) {
+                $curStok = getItemCurrentStock($pdo, $idb);
+                if ($curStok < $qty) {
+                    $bNama = $pdo->query("SELECT nama FROM barang WHERE idbarang = {$idb}")->fetchColumn();
+                    throw new Exception("Stok untuk '{$bNama}' tidak mencukupi! Sisa stok fisik di gudang: {$curStok}, diminta: {$qty}.");
+                }
+            }
+
             $subtotalBase = 0;
             $receiptItems = [];
 
@@ -55,19 +64,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $ppn = hitungPpn($pdo, $subtotalWithMargin);
             $grandTotal = $subtotalWithMargin + $ppn;
 
-            $idpenjualan = getNextId($pdo, 'penjualan', 'idpenjualan');
+            // 1. Header Penjualan dibuat terlebih dahulu (AUTO_INCREMENT otomatis, nominal 0 di awal)
             $iduser = $_SESSION['user']['iduser'] ?? 4;
 
-            $stmtPj = $pdo->prepare("INSERT INTO penjualan (idpenjualan, created_at, subtotal_nilai, ppn, total_nilai, iduser, idmargin_penjualan) VALUES (?, NOW(), ?, ?, ?, ?, ?)");
-            $stmtPj->execute([$idpenjualan, $subtotalBase, $ppn, $grandTotal, $iduser, $idmargin]);
+            $stmtPj = $pdo->prepare("INSERT INTO penjualan (created_at, subtotal_nilai, ppn, total_nilai, iduser, idmargin_penjualan) VALUES (NOW(), 0, 0, 0, ?, ?)");
+            $stmtPj->execute([$iduser, $idmargin]);
+            $idpenjualan = (int)$pdo->lastInsertId();
 
-            $detStmt = $pdo->prepare("INSERT INTO detail_penjualan (iddetail_penjualan, harga_satuan, jumlah, subtotal, penjualan_idpenjualan, idbarang) VALUES (?, ?, ?, ?, ?, ?)");
-
-            $detId = getNextId($pdo, 'detail_penjualan', 'iddetail_penjualan');
+            // 2. Insert item ke detail_penjualan (AUTO_INCREMENT otomatis)
+            $detStmt = $pdo->prepare("INSERT INTO detail_penjualan (harga_satuan, jumlah, subtotal, penjualan_idpenjualan, idbarang) VALUES (?, ?, ?, ?, ?)");
 
             foreach ($receiptItems as $it) {
-                $detStmt->execute([$detId++, $it['harga'], $it['qty'], $it['subtotal'], $idpenjualan, $it['idbarang']]);
+                $detStmt->execute([$it['harga'], $it['qty'], $it['subtotal'], $idpenjualan, $it['idbarang']]);
             }
+
+            // 3. Update total header penjualan setelah seluruh detail_penjualan ada (ter-fill dari detail)
+            $pdo->prepare("UPDATE penjualan SET subtotal_nilai = ?, ppn = ?, total_nilai = ? WHERE idpenjualan = ?")
+                ->execute([$subtotalBase, $ppn, $grandTotal, $idpenjualan]);
 
             $pdo->commit();
 
@@ -104,37 +117,34 @@ $activeMargin = getActiveMargin($pdo);
 ?>
 
 <div class="c-card-header" style="margin-bottom: var(--space-md);">
-  <div>
-    <div class="mono" style="color: var(--color-accent-2); font-size: 0.75rem;">TERMINAL PENJUALAN TOKO</div>
-    <h1 class="dsp" style="font-size: 2.2rem; margin: 0;">KASIR PENJUALAN (POS)</h1>
-  </div>
-  <span class="mono badge badge-active">Petugas Kasir: <?= htmlspecialchars($currentUser['username']) ?></span>
+  <h1 class="dsp page-title">KASIR PENJUALAN (POS)</h1>
+  <span class="mono badge badge-active">Kasir: <?= htmlspecialchars($currentUser['username']) ?></span>
 </div>
 
 <?php if ($error): ?>
-  <div class="c-card" style="background:#fecdd3; border-color:#881337; color:#881337; margin-bottom:var(--space-md); padding:0.75rem 1rem;">
-    <strong>Perhatian:</strong> <?= htmlspecialchars($error) ?>
+  <div class="c-card c-card--error" role="alert" style="margin-bottom:var(--space-md); padding:0.75rem 1rem;">
+    <strong>Gagal:</strong> <?= htmlspecialchars($error) ?>
   </div>
 <?php endif; ?>
 
 <?php if ($successReceipt): ?>
-  <div class="c-card c-card--mustard" style="margin-bottom: var(--space-lg); border-left: 6px solid var(--color-ink);">
+  <div class="c-card c-card--mustard" role="status" style="margin-bottom: var(--space-lg);">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-sm);">
       <div>
         <div class="mono" style="font-weight:700; font-size:0.75rem;">TRANSAKSI SELESAI</div>
-        <h3 class="dsp" style="font-size:1.6rem; margin:0.2rem 0;">NOTA PEMBAYARAN #<?= $successReceipt['orderId'] ?></h3>
-        <p style="margin:0; font-size:var(--text-sm);">Stok barang otomatis terpotong pada catatan inventori.</p>
+        <h2 class="dsp" style="font-size:1.6rem; margin:0.2rem 0;">NOTA PEMBAYARAN #<?= $successReceipt['orderId'] ?></h2>
+        <p style="margin:0; font-size:var(--text-sm);">Stok barang otomatis berkurang di kartu stok.</p>
       </div>
       <div>
-        <button onclick="window.print()" class="btn btn-secondary btn-sm">Cetak Struk</button>
+        <button type="button" onclick="window.print()" class="btn btn-secondary btn-sm">Cetak Struk</button>
       </div>
     </div>
 
-    <div style="background:#fff; color:#000; border:2px dashed var(--color-ink); max-width:380px; padding:1.2rem; margin-top:1rem; font-family:var(--font-label); font-size:var(--text-xs); box-shadow: 2px 2px 0 var(--color-ink);">
-      <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:0.5rem; margin-bottom:0.5rem;">
+    <div class="receipt-paper">
+      <div style="text-align:center; border-bottom:1px dashed var(--color-ink); padding-bottom:0.5rem; margin-bottom:0.5rem;">
         <div class="dsp" style="font-size:1.4rem;">CORE-FLOW STORE</div>
         <div>Bukti Pembayaran Kasir #<?= $successReceipt['orderId'] ?></div>
-        <small style="color:#555;"><?= $successReceipt['timestamp'] ?> · Kasir: <?= htmlspecialchars($successReceipt['kasir']) ?></small>
+        <small style="color:var(--color-muted);"><?= $successReceipt['timestamp'] ?> | Kasir: <?= htmlspecialchars($successReceipt['kasir']) ?></small>
       </div>
       <?php foreach ($successReceipt['items'] as $it): ?>
         <div style="display:flex; justify-content:space-between; margin:0.25rem 0;">
@@ -142,7 +152,7 @@ $activeMargin = getActiveMargin($pdo);
           <span><?= formatRupiah($it['subtotal']) ?></span>
         </div>
       <?php endforeach; ?>
-      <div style="border-top:1px dashed #000; margin-top:0.5rem; padding-top:0.5rem;">
+      <div style="border-top:1px dashed var(--color-ink); margin-top:0.5rem; padding-top:0.5rem;">
         <div style="display:flex; justify-content:space-between;">
           <span>Subtotal:</span>
           <span><?= formatRupiah($successReceipt['subtotal']) ?></span>
@@ -155,7 +165,7 @@ $activeMargin = getActiveMargin($pdo);
           <span>PPN (11%):</span>
           <span>+<?= formatRupiah($successReceipt['ppn']) ?></span>
         </div>
-        <div style="display:flex; justify-content:space-between; font-weight:800; font-size:1rem; border-top:1px dashed #000; margin-top:0.35rem; padding-top:0.35rem;">
+        <div style="display:flex; justify-content:space-between; font-weight:800; font-size:1rem; border-top:1px dashed var(--color-ink); margin-top:0.35rem; padding-top:0.35rem;">
           <span>Total Akhir:</span>
           <span><?= formatRupiah($successReceipt['grandTotal']) ?></span>
         </div>
@@ -170,37 +180,43 @@ $activeMargin = getActiveMargin($pdo);
   <div class="pos-container">
     <div>
       <div class="mono" style="margin-bottom:var(--space-xs); font-weight:700; font-size:0.8rem;">
-        PILIH PRODUK &amp; TENTUKAN JUMLAH:
+        PILIH PRODUK &amp; JUMLAH BELI
       </div>
-      <div class="product-grid">
-        <?php foreach ($barangList as $b): ?>
-          <div class="product-card">
-            <div>
-              <span class="mono badge <?= $b['cur_stock'] > 20 ? 'badge-inflow' : 'badge-outflow' ?>">
-                Stok: <?= $b['cur_stock'] ?>
-              </span>
-              <h3 class="product-card__name" style="margin-top:0.4rem; font-size:1.2rem;"><?= htmlspecialchars($b['nama']) ?></h3>
-              <span class="mono" style="color:var(--color-muted); font-size:0.75rem;"><?= htmlspecialchars($b['nama_satuan'] ?? '-') ?></span>
-            </div>
-            <div style="margin-top:0.6rem;">
-              <div class="product-card__price"><?= formatRupiah($b['harga']) ?></div>
-              <div style="display:flex; align-items:center; gap:0.4rem; margin-top:0.4rem;">
-                <label class="mono" style="font-size:0.75rem;">Qty:</label>
-                <input type="number" name="items[<?= $b['idbarang'] ?>]" value="0" min="0" max="<?= max(0, $b['cur_stock']) ?>" class="form-control" style="padding:0.3rem; text-align:center; font-weight:800;" <?= $b['cur_stock'] <= 0 ? 'disabled' : '' ?>>
+      <?php if (empty($barangList)): ?>
+        <div class="c-card" style="text-align:center; padding:2rem; color:var(--color-muted);">
+          Belum ada produk di katalog. Tambahkan produk di menu Produk.
+        </div>
+      <?php else: ?>
+        <div class="product-grid">
+          <?php foreach ($barangList as $b): ?>
+            <div class="product-card">
+              <div>
+                <span class="mono badge <?= $b['cur_stock'] > 20 ? 'badge-inflow' : 'badge-outflow' ?>">
+                  Stok: <?= $b['cur_stock'] ?>
+                </span>
+                <h2 class="product-card__name"><?= htmlspecialchars($b['nama']) ?></h2>
+                <span class="mono" style="color:var(--color-muted); font-size:0.75rem;"><?= htmlspecialchars($b['nama_satuan'] ?? '-') ?></span>
+              </div>
+              <div style="margin-top:0.6rem;">
+                <div class="product-card__price"><?= formatRupiah($b['harga']) ?></div>
+                <div style="display:flex; align-items:center; gap:0.4rem; margin-top:0.4rem;">
+                  <label for="pos-qty-<?= $b['idbarang'] ?>" class="mono" style="font-size:0.75rem;">Qty:</label>
+                  <input type="number" id="pos-qty-<?= $b['idbarang'] ?>" name="items[<?= $b['idbarang'] ?>]" value="0" min="0" max="<?= max(0, $b['cur_stock']) ?>" class="form-control" style="padding:0.3rem; text-align:center; font-weight:800;" <?= $b['cur_stock'] <= 0 ? 'disabled' : '' ?>>
+                </div>
               </div>
             </div>
-          </div>
-        <?php endforeach; ?>
-      </div>
+          <?php endforeach; ?>
+        </div>
+      <?php endif; ?>
     </div>
 
     <div>
       <div class="c-card c-card--oxblood" style="padding: var(--space-lg);">
-        <h3 class="dsp" style="font-size:1.5rem; margin:0 0 var(--space-sm); color:var(--color-paper);">
-          KETERANGAN TRANSAKSI
-        </h3>
+        <h2 class="dsp" style="font-size:1.5rem; margin:0 0 var(--space-sm); color:var(--color-paper);">
+          RINGKASAN TRANSAKSI
+        </h2>
         <p style="font-size:var(--text-sm); margin-bottom:var(--space-md); color:var(--color-paper-2);">
-          Isi jumlah barang yang dibeli oleh pelanggan pada kolom Qty, kemudian klik tombol konfirmasi di bawah untuk menyelesaikan pembayaran.
+          Tentukan jumlah pembelian pada daftar produk di samping sebelum menyelesaikan transaksi.
         </p>
 
         <div style="border-top:1px dashed var(--color-paper-3); padding-top:var(--space-sm); font-size:var(--text-sm);">
@@ -215,7 +231,7 @@ $activeMargin = getActiveMargin($pdo);
         </div>
 
         <button type="submit" class="btn btn-primary" style="width:100%; margin-top:var(--space-lg); font-size:1.15rem; padding:0.7rem;">
-          Bayar &amp; Selesaikan Transaksi &rarr;
+          Bayar &amp; Selesaikan Transaksi
         </button>
       </div>
     </div>

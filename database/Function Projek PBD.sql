@@ -10,8 +10,7 @@ BEGIN
 	INTO hasil
 	FROM kartu_stok
 	WHERE idbarang = p_idbarang
-	ORDER BY idkartu_stok DESC
-	LIMIT 1;
+	ORDER BY idkartu_stok DESC LIMIT 1;
 	RETURN IFNULL(hasil, 0);
 END$$
 DELIMITER ;

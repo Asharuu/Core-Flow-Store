@@ -43,19 +43,16 @@ $barangOptions = $pdo->query("SELECT idbarang, nama FROM barang ORDER BY nama AS
 ?>
 
 <div class="c-card-header" style="margin-bottom: var(--space-md);">
-  <div>
-    <div class="mono" style="color: var(--color-accent-2); font-size: 0.75rem;">AUDIT &amp; MUTASI INVENTORI</div>
-    <h1 class="dsp" style="font-size: 2.2rem; margin: 0;">Buku Mutasi Kartu Stok</h1>
-  </div>
+  <h1 class="dsp page-title">Buku Mutasi Kartu Stok</h1>
   <span class="mono badge badge-active"><?= count($logs) ?> Catatan Terakhir</span>
 </div>
 
-<div class="c-card" style="margin-bottom: var(--space-lg); background: var(--color-paper-2);">
-  <form method="GET" action="kartu-stok.php" style="display:flex; flex-wrap:wrap; gap:var(--space-md); align-items:flex-end;">
-    <div class="form-group" style="margin:0; flex:1; min-width:200px;">
-      <label class="form-label">Pilih Produk</label>
-      <select name="idbarang" class="form-control">
-        <option value="0">-- Semua Barang Dagangan --</option>
+<div class="c-card c-card--paper2" style="margin-bottom: var(--space-lg);">
+  <form method="GET" action="kartu-stok.php" class="filter-row">
+    <div class="form-group filter-field" style="margin:0;">
+      <label for="filter-barang" class="form-label">Pilih Produk</label>
+      <select id="filter-barang" name="idbarang" class="form-control">
+        <option value="0">Semua Barang</option>
         <?php foreach ($barangOptions as $bo): ?>
           <option value="<?= $bo['idbarang'] ?>" <?= $bo['idbarang'] == $filterBarang ? 'selected' : '' ?>>
             <?= htmlspecialchars($bo['nama']) ?>
@@ -64,9 +61,9 @@ $barangOptions = $pdo->query("SELECT idbarang, nama FROM barang ORDER BY nama AS
       </select>
     </div>
 
-    <div class="form-group" style="margin:0; width:220px;">
-      <label class="form-label">Jenis Mutasi</label>
-      <select name="jenis" class="form-control">
+    <div class="form-group filter-field" style="margin:0;">
+      <label for="filter-jenis" class="form-label">Jenis Mutasi</label>
+      <select id="filter-jenis" name="jenis" class="form-control">
         <option value="">Semua Aliran Stok</option>
         <option value="M" <?= $filterJenis === 'M' ? 'selected' : '' ?>>Barang Masuk (Penerimaan)</option>
         <option value="K" <?= $filterJenis === 'K' ? 'selected' : '' ?>>Barang Keluar (Penjualan)</option>
@@ -74,9 +71,9 @@ $barangOptions = $pdo->query("SELECT idbarang, nama FROM barang ORDER BY nama AS
       </select>
     </div>
 
-    <div>
+    <div class="btn-row-group">
       <button type="submit" class="btn btn-secondary">Filter Data</button>
-      <a href="kartu-stok.php" class="btn btn-primary" style="margin-left:0.3rem;">Reset</a>
+      <a href="kartu-stok.php" class="btn btn-primary">Reset</a>
     </div>
   </form>
 </div>
@@ -98,7 +95,7 @@ $barangOptions = $pdo->query("SELECT idbarang, nama FROM barang ORDER BY nama AS
       </thead>
       <tbody>
         <?php if (empty($logs)): ?>
-          <tr><td colspan="8" style="text-align:center; padding:2rem;">Belum ada catatan mutasi stok yang sesuai kriteria.</td></tr>
+          <tr><td colspan="8" style="text-align:center; padding:2rem;">Belum ada catatan mutasi stok. Lakukan penerimaan barang atau penjualan untuk mencatat mutasi.</td></tr>
         <?php else: ?>
           <?php foreach ($logs as $k): ?>
             <tr>
@@ -110,7 +107,7 @@ $barangOptions = $pdo->query("SELECT idbarang, nama FROM barang ORDER BY nama AS
                   <?= $k['jenis_transaksi'] === 'M' ? 'Masuk' : ($k['jenis_transaksi'] === 'R' ? 'Retur' : 'Keluar') ?>
                 </span>
               </td>
-              <td class="mono" style="color:#15803d; font-weight:800;">
+              <td class="mono text-inflow">
                 <?= $k['masuk'] > 0 ? "+{$k['masuk']}" : '-' ?>
               </td>
               <td class="mono" style="color:var(--color-accent-2); font-weight:800;">

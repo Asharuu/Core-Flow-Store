@@ -1,12 +1,12 @@
 </main>
   </div>
-  <footer style="background: var(--color-ink); color: var(--color-paper); border-top: var(--border-thick); margin-top: auto; padding: 1rem 0;">
-    <div style="max-width: var(--page-max); margin-inline: auto; padding-inline: var(--page-gutter); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-sm); font-size: 0.8rem;" class="mono">
+  <footer class="site-footer">
+    <div class="site-footer__inner mono">
       <div>
-        <strong>CORE-FLOW STORE</strong> · Sistem Informasi Operasional Ritel
+        <strong>CORE-FLOW STORE</strong> · Sistem Operasional Toko
       </div>
       <div style="color: var(--color-paper-3);">
-        &copy; <?= date('Y') ?> Hak Cipta Dilindungi
+        &copy; <?= date('Y') ?> Core-Flow Store
       </div>
     </div>
   </footer>

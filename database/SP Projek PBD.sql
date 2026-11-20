@@ -12,7 +12,10 @@ BEGIN
 		p.total_nilai,
 		v.nama_vendor,
 		u.username,
+		d.iddetail_pengadaan,
+		d.idbarang,
 		d.jumlah,
+		d.sisa,
 		d.harga_satuan,
 		b.nama AS nama_barang,
 		s.nama_satuan
@@ -28,6 +31,7 @@ END$$
 DELIMITER ;
 
 CALL sp_pengadaan_status('P');
+CALL sp_pengadaan_status('S');
 
 DELIMITER $$
 CREATE PROCEDURE sp_kartu_stok_barang(p_idbarang int)

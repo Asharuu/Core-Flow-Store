@@ -26,11 +26,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
 
-            $idrole = getNextId($pdo, 'role', 'idrole');
-            $stmt = $pdo->prepare("INSERT INTO role (idrole, nama_role) VALUES (?, ?)");
-            $stmt->execute([$idrole, $namaRole]);
+            $stmt = $pdo->prepare("INSERT INTO role (nama_role) VALUES (?)");
+            $stmt->execute([$namaRole]);
+            $idrole = (int)$pdo->lastInsertId();
 
-            $iduser = getNextId($pdo, 'user', 'iduser');
             $baseUser = strtolower(preg_replace('/[^a-zA-Z0-9]/', '_', $namaRole));
             $baseUser = trim($baseUser, '_');
             if ($baseUser === '') {
@@ -45,8 +44,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $password = $username . '123';
 
-            $stmtUser = $pdo->prepare("INSERT INTO user (iduser, username, password, idrole) VALUES (?, ?, ?, ?)");
-            $stmtUser->execute([$iduser, $username, $password, $idrole]);
+            $stmtUser = $pdo->prepare("INSERT INTO user (username, password, idrole) VALUES (?, ?, ?)");
+            $stmtUser->execute([$username, $password, $idrole]);
+            $iduser = (int)$pdo->lastInsertId();
 
             $_SESSION['user'] = [
                 'iduser'    => $iduser,
