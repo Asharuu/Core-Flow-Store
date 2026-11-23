@@ -58,7 +58,7 @@ if (isset($_GET['hapus'])) {
     $idHapus = (int)$_GET['hapus'];
     if ($idHapus > 0) {
         try {
-            $cekAktif = $pdo->prepare("SELECT status FROM margin_penjualan WHERE idmargin_penjualan = ?");
+            $cekAktif = $pdo->prepare("SELECT status FROM v_margin_penjualan WHERE id = ?");
             $cekAktif->execute([$idHapus]);
             $isAktif = $cekAktif->fetchColumn();
 
@@ -78,7 +78,7 @@ if (isset($_GET['hapus'])) {
 $editMargin = null;
 if (isset($_GET['edit'])) {
     $editId = (int)$_GET['edit'];
-    $stmtEdit = $pdo->prepare("SELECT * FROM margin_penjualan WHERE idmargin_penjualan = ?");
+    $stmtEdit = $pdo->prepare("SELECT id AS idmargin_penjualan, `Dibuat pada` AS created_at, persen, status, `id user` AS iduser, `Diperbarui pada` AS updated_at FROM v_margin_penjualan WHERE id = ?");
     $stmtEdit->execute([$editId]);
     $editMargin = $stmtEdit->fetch();
 }

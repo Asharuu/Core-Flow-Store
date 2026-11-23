@@ -22,29 +22,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         try {
             $pdo->beginTransaction();
 
-            $marginStmt = $pdo->query("SELECT idmargin_penjualan, persen FROM margin_penjualan WHERE status = 1 ORDER BY updated_at DESC LIMIT 1");
+            $marginStmt = $pdo->query("SELECT id AS idmargin_penjualan, persen FROM v_margin_penjualan WHERE status = 1 ORDER BY `Diperbarui pada` DESC LIMIT 1");
             $marginRow = $marginStmt->fetch();
             $idmargin = $marginRow ? (int)$marginRow['idmargin_penjualan'] : 1;
             $persenMargin = $marginRow ? (float)$marginRow['persen'] : 12.5;
 
-            // Cek ketersediaan stok fisik sebelum checkout
-            foreach ($selectedItems as $idb => $qty) {
-                $curStok = getItemCurrentStock($pdo, $idb);
-                if ($curStok < $qty) {
-                    $bNama = $pdo->query("SELECT nama FROM barang WHERE idbarang = {$idb}")->fetchColumn();
-                    throw new Exception("Stok untuk '{$bNama}' tidak mencukupi! Sisa stok fisik di gudang: {$curStok}, diminta: {$qty}.");
-                }
-            }
-
             $subtotalBase = 0;
             $receiptItems = [];
+            $bStmt = $pdo->prepare("SELECT id AS idbarang, nama, harga, status FROM v_barang WHERE id = ?");
 
             foreach ($selectedItems as $idb => $qty) {
-                $bStmt = $pdo->prepare("SELECT idbarang, nama, harga FROM barang WHERE idbarang = ?");
                 $bStmt->execute([$idb]);
                 $b = $bStmt->fetch();
 
-                if (!$b) continue;
+                if (!$b) {
+                    throw new Exception("Produk #{$idb} tidak ditemukan di katalog.");
+                }
+
+                if ((int)$b['status'] !== 1) {
+                    throw new Exception("Produk '{$b['nama']}' berstatus nonaktif dan tidak dapat dijual.");
+                }
+
+                $curStok = getItemCurrentStock($pdo, $idb);
+                if ($curStok < $qty) {
+                    throw new Exception("Stok untuk '{$b['nama']}' tidak mencukupi! Sisa stok fisik di gudang: {$curStok}, diminta: {$qty}.");
+                }
 
                 $harga = (int)$b['harga'];
                 $sub = $harga * $qty;
@@ -64,21 +66,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $ppn = hitungPpn($pdo, $subtotalWithMargin);
             $grandTotal = $subtotalWithMargin + $ppn;
 
-            // 1. Header Penjualan dibuat terlebih dahulu (AUTO_INCREMENT otomatis, nominal 0 di awal)
             $iduser = $_SESSION['user']['iduser'] ?? 4;
 
             $stmtPj = $pdo->prepare("INSERT INTO penjualan (created_at, subtotal_nilai, ppn, total_nilai, iduser, idmargin_penjualan) VALUES (NOW(), 0, 0, 0, ?, ?)");
             $stmtPj->execute([$iduser, $idmargin]);
             $idpenjualan = (int)$pdo->lastInsertId();
 
-            // 2. Insert item ke detail_penjualan (AUTO_INCREMENT otomatis)
             $detStmt = $pdo->prepare("INSERT INTO detail_penjualan (harga_satuan, jumlah, subtotal, penjualan_idpenjualan, idbarang) VALUES (?, ?, ?, ?, ?)");
 
             foreach ($receiptItems as $it) {
                 $detStmt->execute([$it['harga'], $it['qty'], $it['subtotal'], $idpenjualan, $it['idbarang']]);
             }
 
-            // 3. Update total header penjualan setelah seluruh detail_penjualan ada (ter-fill dari detail)
             $pdo->prepare("UPDATE penjualan SET subtotal_nilai = ?, ppn = ?, total_nilai = ? WHERE idpenjualan = ?")
                 ->execute([$subtotalBase, $ppn, $grandTotal, $idpenjualan]);
 
@@ -106,11 +105,13 @@ include __DIR__ . '/includes/header.php';
 include __DIR__ . '/includes/sidebar.php';
 
 $barangList = $pdo->query("
-    SELECT b.*, s.nama_satuan,
-           fn_cek_stok(b.idbarang) AS cur_stock
-    FROM barang b
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-    ORDER BY b.nama ASC
+    SELECT vb.id AS idbarang, vb.jenis, vb.nama, vb.`id satuan` AS idsatuan, vb.status, vb.harga,
+           vs.nama AS nama_satuan,
+           fn_cek_stok(vb.id) AS cur_stock
+    FROM v_barang vb
+    LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+    WHERE vb.status = 1
+    ORDER BY vb.nama ASC
 ")->fetchAll();
 
 $activeMargin = getActiveMargin($pdo);
@@ -184,7 +185,7 @@ $activeMargin = getActiveMargin($pdo);
       </div>
       <?php if (empty($barangList)): ?>
         <div class="c-card" style="text-align:center; padding:2rem; color:var(--color-muted);">
-          Belum ada produk di katalog. Tambahkan produk di menu Produk.
+          Belum ada produk aktif di katalog. Aktifkan atau tambahkan produk di menu Produk.
         </div>
       <?php else: ?>
         <div class="product-grid">

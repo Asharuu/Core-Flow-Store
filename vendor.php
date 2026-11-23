@@ -59,7 +59,7 @@ if (isset($_GET['hapus'])) {
 $editVendor = null;
 if (isset($_GET['edit'])) {
     $editId = (int)$_GET['edit'];
-    $stmtEdit = $pdo->prepare("SELECT * FROM vendor WHERE idvendor = ?");
+    $stmtEdit = $pdo->prepare("SELECT id AS idvendor, nama AS nama_vendor, badan_hukum, status FROM v_vendor WHERE id = ?");
     $stmtEdit->execute([$editId]);
     $editVendor = $stmtEdit->fetch();
 }

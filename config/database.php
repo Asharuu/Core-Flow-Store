@@ -51,7 +51,7 @@ function hitungPpn($pdo, $subtotal) {
 }
 
 function getActiveMargin($pdo) {
-    $stmt = $pdo->query("SELECT persen FROM margin_penjualan WHERE status = 1 ORDER BY updated_at DESC LIMIT 1");
+    $stmt = $pdo->query("SELECT persen FROM v_margin_penjualan WHERE status = 1 ORDER BY `Diperbarui pada` DESC LIMIT 1");
     $res = $stmt->fetchColumn();
     return ($res !== false) ? (float)$res : 12.5;
 }

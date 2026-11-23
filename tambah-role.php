@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($namaRole !== '') {
         try {
-            $stmtCek = $pdo->prepare("SELECT idrole, nama_role FROM role WHERE LOWER(nama_role) = LOWER(?)");
+            $stmtCek = $pdo->prepare("SELECT id AS idrole, nama AS nama_role FROM v_role WHERE LOWER(nama) = LOWER(?)");
             $stmtCek->execute([$namaRole]);
             $existing = $stmtCek->fetch();
 
@@ -37,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $username = $baseUser;
-            $stmtUserCek = $pdo->prepare("SELECT iduser FROM user WHERE username = ?");
+            $stmtUserCek = $pdo->prepare("SELECT id AS iduser FROM v_user WHERE `nama user` = ?");
             $stmtUserCek->execute([$username]);
             if ($stmtUserCek->fetch()) {
                 $username = $baseUser . '_' . $idrole;

@@ -4,11 +4,11 @@ require_once __DIR__ . '/config/database.php';
 include __DIR__ . '/includes/header.php';
 include __DIR__ . '/includes/sidebar.php';
 
-$totalBarang = $pdo->query("SELECT COUNT(*) FROM barang")->fetchColumn();
-$totalVendor = $pdo->query("SELECT COUNT(*) FROM vendor")->fetchColumn();
-$pendingPO   = $pdo->query("SELECT COUNT(*) FROM pengadaan WHERE status = 'P'")->fetchColumn();
+$totalBarang = $pdo->query("SELECT COUNT(*) FROM v_barang")->fetchColumn();
+$totalVendor = $pdo->query("SELECT COUNT(*) FROM v_vendor")->fetchColumn();
+$pendingPO   = $pdo->query("SELECT COUNT(*) FROM v_pengadaan WHERE status = 'P'")->fetchColumn();
 
-$omzetStmt = $pdo->query("SELECT COALESCE(SUM(total_nilai), 0) AS total_omzet, COUNT(*) AS count_pj FROM penjualan");
+$omzetStmt = $pdo->query("SELECT COALESCE(SUM(`total nilai`), 0) AS total_omzet, COUNT(*) AS count_pj FROM v_penjualan");
 $omzetRow = $omzetStmt->fetch();
 $totalOmzet = $omzetRow['total_omzet'] ?? 0;
 $countPj = $omzetRow['count_pj'] ?? 0;
@@ -16,11 +16,12 @@ $countPj = $omzetRow['count_pj'] ?? 0;
 $activeMargin = getActiveMargin($pdo);
 
 $barangStmt = $pdo->query("
-    SELECT b.*, s.nama_satuan,
-           fn_cek_stok(b.idbarang) AS cur_stock
-    FROM barang b
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-    ORDER BY b.idbarang ASC
+    SELECT vb.id AS idbarang, vb.jenis, vb.nama, vb.`id satuan` AS idsatuan, vb.status, vb.harga,
+           vs.nama AS nama_satuan,
+           fn_cek_stok(vb.id) AS cur_stock
+    FROM v_barang vb
+    LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+    ORDER BY vb.id ASC
 ");
 $barangList = $barangStmt->fetchAll();
 $totalStock = array_sum(array_column($barangList, 'cur_stock'));
@@ -98,8 +99,10 @@ $totalStock = array_sum(array_column($barangList, 'cur_stock'));
         <?php if (empty($barangList)): ?>
           <tr><td colspan="7" style="text-align:center; padding:1.5rem;">Belum ada barang terdaftar. Tambahkan produk melalui menu Produk.</td></tr>
         <?php else: ?>
-          <?php foreach ($barangList as $b): ?>
-            <tr>
+          <?php foreach ($barangList as $b):
+            $isAktif = ((int)$b['status'] === 1);
+          ?>
+            <tr class="<?= !$isAktif ? 'row-inactive' : '' ?>">
               <td class="mono">#<?= $b['idbarang'] ?></td>
               <td><strong><?= htmlspecialchars($b['nama']) ?></strong></td>
               <td><span class="mono"><?= htmlspecialchars($b['nama_satuan'] ?? '-') ?></span></td>
@@ -111,7 +114,11 @@ $totalStock = array_sum(array_column($barangList, 'cur_stock'));
                 </span>
               </td>
               <td>
-                <a href="pengadaan.php?idbarang=<?= $b['idbarang'] ?>" class="btn btn-sm btn-secondary">+ Pesan PO</a>
+                <?php if ($isAktif): ?>
+                  <a href="pengadaan.php?idbarang=<?= $b['idbarang'] ?>" class="btn btn-sm btn-secondary">+ Pesan PO</a>
+                <?php else: ?>
+                  <span class="mono badge badge-outflow">Nonaktif</span>
+                <?php endif; ?>
               </td>
             </tr>
           <?php endforeach; ?>

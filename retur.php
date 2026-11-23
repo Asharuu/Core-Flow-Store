@@ -17,20 +17,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $pdo->beginTransaction();
 
             $cekStmt = $pdo->prepare("
-                SELECT dp.iddetail_penerimaan, dp.idpenerimaan, dp.barang_idbarang, dp.jumlah_terima,
-                       r.idpengadaan, b.nama AS nama_barang,
-                       fn_cek_stok(dp.barang_idbarang) AS cur_stock,
-                       COALESCE((SELECT SUM(dr.jumlah) FROM detail_retur dr WHERE dr.iddetail_penerimaan = dp.iddetail_penerimaan), 0) AS sudah_diretur
-                FROM detail_penerimaan dp
-                JOIN penerimaan r ON dp.idpenerimaan = r.idpenerimaan
-                JOIN barang b ON dp.barang_idbarang = b.idbarang
-                WHERE dp.iddetail_penerimaan = ?
+                SELECT vdp.id AS iddetail_penerimaan, vdp.`id penerimaan` AS idpenerimaan, vdp.`id barang` AS barang_idbarang, vdp.`jumlah terima` AS jumlah_terima,
+                       vp.`id pengadaan` AS idpengadaan, vb.nama AS nama_barang, vb.status AS barang_status,
+                       fn_cek_stok(vdp.`id barang`) AS cur_stock,
+                       COALESCE((SELECT SUM(vdr.jumlah) FROM v_detail_retur vdr WHERE vdr.`id detail penerimaan` = vdp.id), 0) AS sudah_diretur
+                FROM v_detail_penerimaan vdp
+                JOIN v_penerimaan vp ON vdp.`id penerimaan` = vp.id
+                JOIN v_barang vb ON vdp.`id barang` = vb.id
+                WHERE vdp.id = ?
             ");
             $cekStmt->execute([$iddetail_penerimaan]);
             $item = $cekStmt->fetch();
 
             if (!$item) {
                 throw new Exception('Data detail penerimaan tidak ditemukan.');
+            }
+
+            if ((int)$item['barang_status'] !== 1) {
+                throw new Exception("Produk '{$item['nama_barang']}' berstatus nonaktif dan tidak dapat diretur.");
             }
 
             $sisaBisaRetur = (int)$item['jumlah_terima'] - (int)$item['sudah_diretur'];
@@ -66,34 +70,36 @@ include __DIR__ . '/includes/header.php';
 include __DIR__ . '/includes/sidebar.php';
 
 $penerimaanItems = $pdo->query("
-    SELECT dp.iddetail_penerimaan, dp.idpenerimaan, dp.barang_idbarang, dp.jumlah_terima, dp.harga_satuan_terima,
-           r.created_at AS tgl_terima, r.idpengadaan,
-           v.nama_vendor, b.nama AS nama_barang, s.nama_satuan,
-           fn_cek_stok(dp.barang_idbarang) AS cur_stock,
-           COALESCE((SELECT SUM(dr.jumlah) FROM detail_retur dr WHERE dr.iddetail_penerimaan = dp.iddetail_penerimaan), 0) AS sudah_diretur
-    FROM detail_penerimaan dp
-    JOIN penerimaan r ON dp.idpenerimaan = r.idpenerimaan
-    LEFT JOIN pengadaan p ON r.idpengadaan = p.idpengadaan
-    LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor
-    LEFT JOIN barang b ON dp.barang_idbarang = b.idbarang
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-    ORDER BY dp.iddetail_penerimaan DESC
+    SELECT vdp.id AS iddetail_penerimaan, vdp.`id penerimaan` AS idpenerimaan, vdp.`id barang` AS barang_idbarang,
+           vdp.`jumlah terima` AS jumlah_terima, vdp.`harga satuan terima` AS harga_satuan_terima,
+           vp.`tanggal penerimaan` AS tgl_terima, vp.`id pengadaan` AS idpengadaan,
+           vv.nama AS nama_vendor, vb.nama AS nama_barang, vs.nama AS nama_satuan,
+           fn_cek_stok(vdp.`id barang`) AS cur_stock,
+           COALESCE((SELECT SUM(vdr.jumlah) FROM v_detail_retur vdr WHERE vdr.`id detail penerimaan` = vdp.id), 0) AS sudah_diretur
+    FROM v_detail_penerimaan vdp
+    JOIN v_penerimaan vp ON vdp.`id penerimaan` = vp.id
+    LEFT JOIN v_pengadaan vpo ON vp.`id pengadaan` = vpo.id
+    LEFT JOIN v_vendor vv ON vpo.`id vendor` = vv.id
+    JOIN v_barang vb ON vdp.`id barang` = vb.id
+    LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+    WHERE vb.status = 1
+    ORDER BY vdp.id DESC
 ")->fetchAll();
 
 $returHistory = $pdo->query("
-    SELECT rt.idretur, rt.created_at, rt.idpenerimaan, rt.idpengadaan,
-           dr.iddetail_retur, dr.jumlah, dr.alasan,
-           b.nama AS nama_barang, s.nama_satuan,
-           v.nama_vendor, u.username
-    FROM detail_retur dr
-    JOIN retur rt ON dr.idretur = rt.idretur
-    LEFT JOIN detail_penerimaan dp ON dr.iddetail_penerimaan = dp.iddetail_penerimaan
-    LEFT JOIN barang b ON dp.barang_idbarang = b.idbarang
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-    LEFT JOIN pengadaan p ON rt.idpengadaan = p.idpengadaan
-    LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor
-    LEFT JOIN user u ON rt.iduser = u.iduser
-    ORDER BY rt.idretur DESC
+    SELECT vrt.id AS idretur, vrt.`tanggal retur` AS created_at, vrt.`id penerimaan` AS idpenerimaan, vrt.`id pengadaan` AS idpengadaan,
+           vdr.id AS iddetail_retur, vdr.jumlah, vdr.alasan,
+           vb.nama AS nama_barang, vs.nama AS nama_satuan,
+           vv.nama AS nama_vendor, vu.`nama user` AS username
+    FROM v_detail_retur vdr
+    JOIN v_retur vrt ON vdr.`id retur` = vrt.id
+    LEFT JOIN v_detail_penerimaan vdp ON vdr.`id detail penerimaan` = vdp.id
+    LEFT JOIN v_barang vb ON vdp.`id barang` = vb.id
+    LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+    LEFT JOIN v_pengadaan vpo ON vrt.`id pengadaan` = vpo.id
+    LEFT JOIN v_vendor vv ON vpo.`id vendor` = vv.id
+    LEFT JOIN v_user vu ON vrt.`id user` = vu.id
+    ORDER BY vrt.id DESC
 ")->fetchAll();
 ?>
 

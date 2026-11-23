@@ -30,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $jenis    = trim($_POST['jenis'] ?? 'M');
     $satuan   = (int)($_POST['idsatuan'] ?? 1);
     $harga    = (int)($_POST['harga'] ?? 0);
-    $status   = (int)($_POST['status'] ?? 1);
+    $status   = ((int)($_POST['status'] ?? 1) === 1) ? 1 : 0;
 
     if ($idbarang <= 0 || $nama === '' || $harga <= 0) {
         $error = 'Data update barang tidak valid!';
@@ -63,7 +63,7 @@ if (isset($_GET['hapus'])) {
 $editItem = null;
 if (isset($_GET['edit'])) {
     $editId = (int)$_GET['edit'];
-    $stmtEdit = $pdo->prepare("SELECT * FROM barang WHERE idbarang = ?");
+    $stmtEdit = $pdo->prepare("SELECT id AS idbarang, jenis, nama, `id satuan` AS idsatuan, status, harga FROM v_barang WHERE id = ?");
     $stmtEdit->execute([$editId]);
     $editItem = $stmtEdit->fetch();
 }
@@ -71,9 +71,13 @@ if (isset($_GET['edit'])) {
 include __DIR__ . '/includes/header.php';
 include __DIR__ . '/includes/sidebar.php';
 
-$satuanList = $pdo->query("SELECT id, nama, status
-                          FROM v_satuan
-                          ORDER BY id ASC")->fetchAll();
+if ($editItem) {
+    $stmtSat = $pdo->prepare("SELECT id, nama, status FROM v_satuan WHERE status = 1 OR id = ? ORDER BY id ASC");
+    $stmtSat->execute([(int)$editItem['idsatuan']]);
+    $satuanList = $stmtSat->fetchAll();
+} else {
+    $satuanList = $pdo->query("SELECT id, nama, status FROM v_satuan WHERE status = 1 ORDER BY id ASC")->fetchAll();
+}
 
 $barangList = $pdo->query("
     SELECT vb.id AS idbarang, vb.jenis, vb.nama, vb.`id satuan` AS idsatuan, vb.status, vb.harga,
@@ -237,9 +241,11 @@ $barangList = $pdo->query("
                   <a href="produk.php?hapus=<?= $b['idbarang'] ?>" class="btn btn-sm btn-danger" title="Hapus <?= htmlspecialchars($b['nama']) ?>">
                     Hapus
                   </a>
-                  <a href="pengadaan.php?idbarang=<?= $b['idbarang'] ?>" class="btn btn-sm btn-primary">
-                    + PO
-                  </a>
+                  <?php if ((int)$b['status'] === 1): ?>
+                    <a href="pengadaan.php?idbarang=<?= $b['idbarang'] ?>" class="btn btn-sm btn-primary">
+                      + PO
+                    </a>
+                  <?php endif; ?>
                 </div>
               </td>
             </tr>

@@ -14,37 +14,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $barang_id = (int)($_POST['barang_id'] ?? 0);
     $jumlah    = (int)($_POST['jumlah'] ?? 0);
 
-    if ($vendor_id <= 0 || $barang_id <= 0 || $jumlah <= 0) {
+    if (!empty($_SESSION['draft_pengadaan'])) {
+        $lockedVendorId = (int)$_SESSION['draft_pengadaan'][0]['vendor_id'];
+        $lockedVendorName = $_SESSION['draft_pengadaan'][0]['nama_vendor'];
+        if ($vendor_id <= 0) {
+            $vendor_id = $lockedVendorId;
+        }
+        if ($vendor_id !== $lockedVendorId) {
+            $error = "Satu nota pengadaan hanya untuk satu vendor ({$lockedVendorName}). Kosongkan atau terbitkan draft terlebih dahulu untuk memesan dari vendor lain.";
+        }
+    }
+
+    if ($error === '' && ($vendor_id <= 0 || $barang_id <= 0 || $jumlah <= 0)) {
         $error = 'Pilih vendor, produk, dan isi jumlah pemesanan dengan benar.';
-    } else {
-        $vStmt = $pdo->prepare("SELECT idvendor, nama_vendor, badan_hukum FROM vendor WHERE idvendor = ?");
+    } elseif ($error === '') {
+        $vStmt = $pdo->prepare("SELECT id AS idvendor, nama AS nama_vendor, badan_hukum, status FROM v_vendor WHERE id = ?");
         $vStmt->execute([$vendor_id]);
         $vendor = $vStmt->fetch();
 
-        // Harga pengadaan dikunci mengikuti harga master barang saat PO dibuat.
-        $bStmt = $pdo->prepare("SELECT b.idbarang, b.nama, b.harga, s.nama_satuan FROM barang b LEFT JOIN satuan s ON b.idsatuan = s.idsatuan WHERE b.idbarang = ?");
+        $bStmt = $pdo->prepare("SELECT vb.id AS idbarang, vb.nama, vb.harga, vb.status, vs.nama AS nama_satuan FROM v_barang vb LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id WHERE vb.id = ?");
         $bStmt->execute([$barang_id]);
         $barang = $bStmt->fetch();
 
-        if (!$vendor || !$barang) {
-            $error = 'Data vendor atau produk tidak valid.';
+        if (!$vendor || $vendor['status'] !== 'A') {
+            $error = 'Data vendor tidak valid atau sedang berstatus nonaktif.';
+        } elseif (!$barang || (int)$barang['status'] !== 1) {
+            $error = $barang
+                ? "Produk '{$barang['nama']}' berstatus nonaktif dan tidak dapat ditambahkan ke pengadaan."
+                : 'Data produk tidak valid.';
         } else {
             $harga_satuan = (int)$barang['harga'];
-            $subtotal = $harga_satuan * $jumlah;
+            $namaSatuan = $barang['nama_satuan'] ?? 'Unit';
+            $existingIdx = null;
 
-            $_SESSION['draft_pengadaan'][] = [
-                'vendor_id'    => $vendor['idvendor'],
-                'nama_vendor'  => $vendor['nama_vendor'],
-                'badan_hukum'  => $vendor['badan_hukum'],
-                'barang_id'    => $barang['idbarang'],
-                'nama_barang'  => $barang['nama'],
-                'nama_satuan'  => $barang['nama_satuan'] ?? 'Unit',
-                'harga_satuan' => $harga_satuan,
-                'jumlah'       => $jumlah,
-                'subtotal'     => $subtotal
-            ];
+            foreach ($_SESSION['draft_pengadaan'] as $idx => $draftItem) {
+                if ((int)$draftItem['barang_id'] === (int)$barang['idbarang']) {
+                    $existingIdx = $idx;
+                    break;
+                }
+            }
 
-            $success = "Produk '{$barang['nama']}' ({$jumlah} {$barang['nama_satuan']}) untuk vendor '{$vendor['nama_vendor']}' ditambahkan ke draft.";
+            if ($existingIdx !== null) {
+                $newQty = (int)$_SESSION['draft_pengadaan'][$existingIdx]['jumlah'] + $jumlah;
+                $_SESSION['draft_pengadaan'][$existingIdx]['harga_satuan'] = $harga_satuan;
+                $_SESSION['draft_pengadaan'][$existingIdx]['jumlah'] = $newQty;
+                $_SESSION['draft_pengadaan'][$existingIdx]['subtotal'] = $harga_satuan * $newQty;
+                $success = "Jumlah '{$barang['nama']}' pada draft diperbarui menjadi {$newQty} {$namaSatuan}.";
+            } else {
+                $_SESSION['draft_pengadaan'][] = [
+                    'vendor_id'    => (int)$vendor['idvendor'],
+                    'nama_vendor'  => $vendor['nama_vendor'],
+                    'badan_hukum'  => $vendor['badan_hukum'],
+                    'barang_id'    => (int)$barang['idbarang'],
+                    'nama_barang'  => $barang['nama'],
+                    'nama_satuan'  => $namaSatuan,
+                    'harga_satuan' => $harga_satuan,
+                    'jumlah'       => $jumlah,
+                    'subtotal'     => $harga_satuan * $jumlah
+                ];
+                $success = "Produk '{$barang['nama']}' ({$jumlah} {$namaSatuan}) untuk vendor '{$vendor['nama_vendor']}' ditambahkan ke draft.";
+            }
         }
     }
 }
@@ -67,27 +96,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     if (empty($_SESSION['draft_pengadaan'])) {
         $error = 'Daftar pesanan masih kosong. Tambahkan minimal 1 barang sebelum menerbitkan pengadaan.';
     } else {
-        try {
-            $pdo->beginTransaction();
+        $uniqueVendorIds = array_unique(array_map(function ($item) {
+            return (int)$item['vendor_id'];
+        }, $_SESSION['draft_pengadaan']));
 
-            $user_id = $_SESSION['user']['iduser'] ?? 2;
+        if (count($uniqueVendorIds) > 1) {
+            $error = 'Draft berisi lebih dari satu vendor. Kosongkan draft atau sisakan barang dari satu vendor saja sebelum menerbitkan pengadaan.';
+        } else {
+            try {
+                $pdo->beginTransaction();
 
-            // Setiap PO hanya terikat ke satu vendor di skema tabel pengadaan.
-            $groupedByVendor = [];
-            foreach ($_SESSION['draft_pengadaan'] as $item) {
-                $groupedByVendor[$item['vendor_id']][] = $item;
-            }
+                $user_id = $_SESSION['user']['iduser'] ?? 2;
+                $items = $_SESSION['draft_pengadaan'];
+                $vId = (int)$items[0]['vendor_id'];
+                $vendorName = $items[0]['nama_vendor'];
 
-            $createdPoList = [];
+                $vCheck = $pdo->prepare("SELECT status FROM v_vendor WHERE id = ?");
+                $vCheck->execute([$vId]);
+                if ($vCheck->fetchColumn() !== 'A') {
+                    throw new Exception("Vendor '{$vendorName}' sedang nonaktif dan tidak dapat menerima pengadaan baru.");
+                }
 
-            foreach ($groupedByVendor as $vId => $items) {
-                // Header dibuat terlebih dahulu dengan nilai 0 sebelum detail masuk.
+                $draftBarangIds = array_values(array_unique(array_map(static function ($item) {
+                    return (int)$item['barang_id'];
+                }, $items)));
+                $placeholders = implode(',', array_fill(0, count($draftBarangIds), '?'));
+                $bCheck = $pdo->prepare("SELECT id, nama, status FROM v_barang WHERE id IN ({$placeholders})");
+                $bCheck->execute($draftBarangIds);
+                $barangStatuses = [];
+                foreach ($bCheck->fetchAll() as $bRow) {
+                    $barangStatuses[(int)$bRow['id']] = $bRow;
+                }
+                foreach ($items as $it) {
+                    $bid = (int)$it['barang_id'];
+                    if (!isset($barangStatuses[$bid]) || (int)$barangStatuses[$bid]['status'] !== 1) {
+                        throw new Exception("Produk '{$it['nama_barang']}' berstatus nonaktif. Hapus item tersebut dari draft sebelum menerbitkan pengadaan.");
+                    }
+                }
+
                 $stmtPo = $pdo->prepare("INSERT INTO pengadaan (timestamp, user_iduser, status, vendor_idvendor, subtotal_nilai, ppn, total_nilai) VALUES (NOW(), ?, 'P', ?, 0, 0, 0)");
                 $stmtPo->execute([$user_id, $vId]);
                 $idpengadaan = (int)$pdo->lastInsertId();
 
                 $totalSubtotal = 0;
-
                 $stmtDet = $pdo->prepare("INSERT INTO detail_pengadaan (harga_satuan, jumlah, sub_total, sisa, idbarang, idpengadaan) VALUES (?, ?, ?, ?, ?, ?)");
 
                 foreach ($items as $it) {
@@ -96,21 +147,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     $stmtDet->execute([$it['harga_satuan'], $it['jumlah'], $sub, $it['jumlah'], $it['barang_id'], $idpengadaan]);
                 }
 
-                // Sinkronisasi fallback bila trigger database tidak aktif di lingkungan pengujian.
                 $ppn = hitungPpn($pdo, $totalSubtotal);
                 $grandTotal = $totalSubtotal + $ppn;
                 $pdo->prepare("UPDATE pengadaan SET subtotal_nilai = ?, ppn = ?, total_nilai = ? WHERE idpengadaan = ?")->execute([$totalSubtotal, $ppn, $grandTotal, $idpengadaan]);
 
-                $createdPoList[] = "#{$idpengadaan} ({$items[0]['nama_vendor']})";
+                $pdo->commit();
+
+                $_SESSION['draft_pengadaan'] = [];
+                $success = "Pengadaan #{$idpengadaan} ke {$vendorName} (" . count($items) . " item, total " . formatRupiah($grandTotal) . ") berhasil diterbitkan.";
+            } catch (Exception $e) {
+                $pdo->rollBack();
+                $error = 'Gagal memproses pengadaan: ' . $e->getMessage();
             }
-
-            $pdo->commit();
-
-            $_SESSION['draft_pengadaan'] = [];
-            $success = "Pengadaan baru diterbitkan: " . implode(', ', $createdPoList) . ".";
-        } catch (Exception $e) {
-            $pdo->rollBack();
-            $error = 'Gagal memproses pengadaan: ' . $e->getMessage();
         }
     }
 }
@@ -120,7 +168,7 @@ if (isset($_GET['batalkan'])) {
     if ($idPoBatal > 0) {
         try {
             $pdo->beginTransaction();
-            $cek = $pdo->prepare("SELECT status FROM pengadaan WHERE idpengadaan = ?");
+            $cek = $pdo->prepare("SELECT status FROM v_pengadaan WHERE id = ?");
             $cek->execute([$idPoBatal]);
             $statusPo = $cek->fetchColumn();
 
@@ -143,25 +191,96 @@ if (isset($_GET['batalkan'])) {
 include __DIR__ . '/includes/header.php';
 include __DIR__ . '/includes/sidebar.php';
 
-$vendors = $pdo->query("SELECT * FROM vendor WHERE status = 'A' ORDER BY nama_vendor ASC")->fetchAll();
-$barangs = $pdo->query("SELECT b.*, s.nama_satuan FROM barang b LEFT JOIN satuan s ON b.idsatuan = s.idsatuan ORDER BY b.nama ASC")->fetchAll();
+$vendors = $pdo->query("SELECT id AS idvendor, nama AS nama_vendor, badan_hukum, status FROM v_vendor WHERE status = 'A' ORDER BY nama ASC")->fetchAll();
+$barangs = $pdo->query("SELECT vb.id AS idbarang, vb.jenis, vb.nama, vb.`id satuan` AS idsatuan, vb.status, vb.harga, vs.nama AS nama_satuan FROM v_barang vb LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id WHERE vb.status = 1 ORDER BY vb.nama ASC")->fetchAll();
 
 $poList = $pdo->query("
-    SELECT p.*, v.nama_vendor, u.username,
-           GROUP_CONCAT(CONCAT(b.nama, ' (', d.jumlah, ' ', IFNULL(s.nama_satuan, 'Unit'), ')') SEPARATOR '<br>') AS rincian_barang,
-           SUM(IFNULL(d.jumlah, 0)) AS total_pesan,
-           SUM(IFNULL(d.sisa, d.jumlah)) AS total_sisa
-    FROM pengadaan p
-    LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor
-    LEFT JOIN user u ON p.user_iduser = u.iduser
-    LEFT JOIN detail_pengadaan d ON p.idpengadaan = d.idpengadaan
-    LEFT JOIN barang b ON d.idbarang = b.idbarang
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-    GROUP BY p.idpengadaan
-    ORDER BY p.idpengadaan DESC
+    SELECT vp.id AS idpengadaan, vp.`tanggal pengadaan` AS timestamp, vp.`id user` AS user_iduser, vp.status,
+           vp.`id vendor` AS vendor_idvendor, vp.`subtotal nilai` AS subtotal_nilai, vp.ppn, vp.`total nilai` AS total_nilai,
+           vv.nama AS nama_vendor, vu.`nama user` AS username,
+           GROUP_CONCAT(CONCAT(vb.nama, ' (', vd.jumlah, ' ', IFNULL(vs.nama, 'Unit'), ')') SEPARATOR '<br>') AS rincian_barang,
+           SUM(IFNULL(vd.jumlah, 0)) AS total_pesan,
+           SUM(IFNULL(vd.sisa, vd.jumlah)) AS total_sisa
+    FROM v_pengadaan vp
+    LEFT JOIN v_vendor vv ON vp.`id vendor` = vv.id
+    LEFT JOIN v_user vu ON vp.`id user` = vu.id
+    LEFT JOIN v_detail_pengadaan vd ON vp.id = vd.`id pengadaan`
+    LEFT JOIN v_barang vb ON vd.`id barang` = vb.id
+    LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+    GROUP BY vp.id, vp.`tanggal pengadaan`, vp.`id user`, vp.status, vp.`id vendor`, vp.`subtotal nilai`, vp.ppn, vp.`total nilai`, vv.nama, vu.`nama user`
+    ORDER BY vp.id DESC
 ")->fetchAll();
 
-$preselectedBarang = (int)($_GET['idbarang'] ?? ($barangs[0]['idbarang'] ?? 0));
+$requestedBarang = (int)($_GET['idbarang'] ?? 0);
+$activeBarangIds = array_map(static function ($b) {
+    return (int)$b['idbarang'];
+}, $barangs);
+
+if ($requestedBarang > 0 && in_array($requestedBarang, $activeBarangIds, true)) {
+    $preselectedBarang = $requestedBarang;
+} else {
+    $preselectedBarang = (int)($barangs[0]['idbarang'] ?? 0);
+    if ($requestedBarang > 0 && $error === '') {
+        $reqCheck = $pdo->prepare("SELECT nama, status FROM v_barang WHERE id = ?");
+        $reqCheck->execute([$requestedBarang]);
+        $reqRow = $reqCheck->fetch();
+        if ($reqRow && (int)$reqRow['status'] !== 1) {
+            $error = "Produk '{$reqRow['nama']}' sedang nonaktif dan tidak dapat dibuatkan pengadaan baru.";
+        }
+    }
+}
+
+$inactiveDraftIds = [];
+if (!empty($_SESSION['draft_pengadaan'])) {
+    $draftIds = array_values(array_unique(array_map(static function ($item) {
+        return (int)$item['barang_id'];
+    }, $_SESSION['draft_pengadaan'])));
+    $ph = implode(',', array_fill(0, count($draftIds), '?'));
+    $dStmt = $pdo->prepare("SELECT id, status FROM v_barang WHERE id IN ({$ph})");
+    $dStmt->execute($draftIds);
+    $foundActive = [];
+    foreach ($dStmt->fetchAll() as $dr) {
+        if ((int)$dr['status'] === 1) {
+            $foundActive[(int)$dr['id']] = true;
+        }
+    }
+    foreach ($draftIds as $did) {
+        if (!isset($foundActive[$did])) {
+            $inactiveDraftIds[$did] = true;
+        }
+    }
+}
+$hasInactiveDraftItems = !empty($inactiveDraftIds);
+
+$uniqueDraftVendors = [];
+foreach ($_SESSION['draft_pengadaan'] as $draftItem) {
+    $vid = (int)$draftItem['vendor_id'];
+    $uniqueDraftVendors[$vid] = [
+        'vendor_id'   => $vid,
+        'nama_vendor' => $draftItem['nama_vendor'],
+        'badan_hukum' => $draftItem['badan_hukum'] ?? 'P',
+    ];
+}
+
+$hasMixedLegacyVendors = count($uniqueDraftVendors) > 1;
+$activeDraftVendor = count($uniqueDraftVendors) === 1 ? reset($uniqueDraftVendors) : null;
+
+$lockedVendorInList = false;
+if ($activeDraftVendor) {
+    foreach ($vendors as $v) {
+        if ((int)$v['idvendor'] === $activeDraftVendor['vendor_id']) {
+            $lockedVendorInList = true;
+            break;
+        }
+    }
+}
+
+$draftTotal = 0;
+foreach ($_SESSION['draft_pengadaan'] as $it) {
+    $draftTotal += (int)$it['subtotal'];
+}
+$draftPpn = !empty($_SESSION['draft_pengadaan']) ? hitungPpn($pdo, $draftTotal) : 0;
+$draftGrandTotal = $draftTotal + $draftPpn;
 ?>
 
 <div class="c-card-header" style="margin-bottom: var(--space-md);">
@@ -184,73 +303,126 @@ $preselectedBarang = (int)($_GET['idbarang'] ?? ($barangs[0]['idbarang'] ?? 0));
 <div class="c-card c-card--paper2" style="margin-bottom: var(--space-lg);">
   <div class="c-card-header">
     <h2 class="c-card-title">Tambah Barang ke Draft</h2>
-    <span class="mono badge">Harga Master</span>
+    <div style="display:flex; flex-wrap:wrap; gap:0.4rem; align-items:center;">
+      <?php if ($activeDraftVendor): ?>
+        <span class="mono badge badge-active">Vendor: <?= htmlspecialchars($activeDraftVendor['nama_vendor']) ?></span>
+      <?php endif; ?>
+      <span class="mono badge">Harga Master</span>
+    </div>
   </div>
 
-  <form method="POST" action="pengadaan.php">
-    <input type="hidden" name="action" value="add_draft">
+  <?php if (empty($vendors) || empty($barangs)): ?>
+    <p style="margin: 0; color: var(--color-muted); font-size: var(--text-sm);">
+      Pastikan minimal satu vendor aktif dan satu produk tersedia sebelum membuat pengadaan.
+    </p>
+  <?php else: ?>
+    <form method="POST" action="pengadaan.php">
+      <input type="hidden" name="action" value="add_draft">
 
-    <div class="form-grid">
-      <div class="form-group">
-        <label for="vendor-select" class="form-label">Vendor</label>
-        <select name="vendor_id" id="vendor-select" class="form-control" required>
-          <?php foreach ($vendors as $v): ?>
-            <option value="<?= $v['idvendor'] ?>">
-              <?= htmlspecialchars($v['nama_vendor']) ?> (<?= $v['badan_hukum'] === 'P' ? 'PT' : ($v['badan_hukum'] === 'C' ? 'CV' : 'UD') ?>)
-            </option>
-          <?php endforeach; ?>
-        </select>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="vendor-select" class="form-label">Vendor</label>
+          <?php if ($activeDraftVendor): ?>
+            <input type="hidden" name="vendor_id" value="<?= $activeDraftVendor['vendor_id'] ?>">
+            <select id="vendor-select" class="form-control" disabled aria-describedby="vendor-lock-hint">
+              <?php if (!$lockedVendorInList): ?>
+                <option value="<?= $activeDraftVendor['vendor_id'] ?>" selected>
+                  <?= htmlspecialchars($activeDraftVendor['nama_vendor']) ?> (<?= $activeDraftVendor['badan_hukum'] === 'P' ? 'PT' : ($activeDraftVendor['badan_hukum'] === 'C' ? 'CV' : 'UD') ?>)
+                </option>
+              <?php endif; ?>
+              <?php foreach ($vendors as $v): ?>
+                <option value="<?= $v['idvendor'] ?>" <?= (int)$v['idvendor'] === $activeDraftVendor['vendor_id'] ? 'selected' : '' ?>>
+                  <?= htmlspecialchars($v['nama_vendor']) ?> (<?= $v['badan_hukum'] === 'P' ? 'PT' : ($v['badan_hukum'] === 'C' ? 'CV' : 'UD') ?>)
+                </option>
+              <?php endforeach; ?>
+            </select>
+            <small id="vendor-lock-hint" style="display:block; margin-top:0.35rem; color:var(--color-muted); font-size:0.78rem;">
+              Satu nota hanya untuk satu vendor. Kosongkan draft untuk ganti vendor.
+            </small>
+          <?php else: ?>
+            <select name="vendor_id" id="vendor-select" class="form-control" required>
+              <?php foreach ($vendors as $v): ?>
+                <option value="<?= $v['idvendor'] ?>">
+                  <?= htmlspecialchars($v['nama_vendor']) ?> (<?= $v['badan_hukum'] === 'P' ? 'PT' : ($v['badan_hukum'] === 'C' ? 'CV' : 'UD') ?>)
+                </option>
+              <?php endforeach; ?>
+            </select>
+          <?php endif; ?>
+        </div>
+
+        <div class="form-group">
+          <label for="barang-select" class="form-label">Produk</label>
+          <select name="barang_id" id="barang-select" class="form-control" required>
+            <?php foreach ($barangs as $b): ?>
+              <option value="<?= $b['idbarang'] ?>" data-harga="<?= (int)$b['harga'] ?>" <?= $b['idbarang'] == $preselectedBarang ? 'selected' : '' ?>>
+                <?= htmlspecialchars($b['nama']) ?> (Harga Master: <?= formatRupiah($b['harga']) ?>)
+              </option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="harga-beli" class="form-label">Harga Satuan (Rp)</label>
+          <input type="number" name="harga_satuan" id="harga-beli" class="form-control" readonly required>
+        </div>
+
+        <div class="form-group">
+          <label for="jumlah-pesan" class="form-label">Jumlah (Qty)</label>
+          <input type="number" name="jumlah" id="jumlah-pesan" class="form-control" value="10" min="1" required>
+        </div>
       </div>
 
-      <div class="form-group">
-        <label for="barang-select" class="form-label">Produk</label>
-        <select name="barang_id" id="barang-select" class="form-control" required>
-          <?php foreach ($barangs as $b): ?>
-            <option value="<?= $b['idbarang'] ?>" data-harga="<?= (int)$b['harga'] ?>" <?= $b['idbarang'] == $preselectedBarang ? 'selected' : '' ?>>
-              <?= htmlspecialchars($b['nama']) ?> (Harga Master: <?= formatRupiah($b['harga']) ?>)
-            </option>
-          <?php endforeach; ?>
-        </select>
-      </div>
-
-      <div class="form-group">
-        <label for="harga-beli" class="form-label">Harga Satuan (Rp)</label>
-        <input type="number" name="harga_satuan" id="harga-beli" class="form-control" readonly required>
-      </div>
-
-      <div class="form-group">
-        <label for="jumlah-pesan" class="form-label">Jumlah (Qty)</label>
-        <input type="number" name="jumlah" id="jumlah-pesan" class="form-control" value="10" min="1" required>
-      </div>
-    </div>
-
-    <button type="submit" class="btn btn-secondary" style="margin-top: var(--space-sm);">
-      + Tambah ke Draft
-    </button>
-  </form>
+      <button type="submit" class="btn btn-secondary" style="margin-top: var(--space-sm);" <?= $hasMixedLegacyVendors ? 'disabled' : '' ?>>
+        + Tambah ke Draft
+      </button>
+    </form>
+  <?php endif; ?>
 </div>
 
 <div class="c-card c-card--draft" style="margin-bottom: var(--space-xl);">
   <div class="c-card-header">
     <div>
       <h2 class="c-card-title">Daftar Pesanan Sementara (Draft)</h2>
-      <small style="color: var(--color-muted);">Barang yang akan dipesan sebelum diterbitkan ke vendor.</small>
+      <?php if ($activeDraftVendor): ?>
+        <small style="color: var(--color-muted);">
+          Nota pengadaan untuk <strong><?= htmlspecialchars($activeDraftVendor['nama_vendor']) ?></strong> (<?= $activeDraftVendor['badan_hukum'] === 'P' ? 'PT' : ($activeDraftVendor['badan_hukum'] === 'C' ? 'CV' : 'UD') ?>).
+        </small>
+      <?php else: ?>
+        <small style="color: var(--color-muted);">
+          Satu nota pengadaan untuk satu vendor dengan beberapa barang.
+        </small>
+      <?php endif; ?>
     </div>
     <span class="mono badge badge-active"><?= count($_SESSION['draft_pengadaan']) ?> Item</span>
   </div>
 
+  <?php if ($hasMixedLegacyVendors): ?>
+    <div class="c-card c-card--error" role="alert" style="margin-bottom:var(--space-md); padding:0.75rem 1rem;">
+      <strong>Perhatian:</strong> Draft lama berisi barang dari beberapa vendor. Hapus item atau klik <strong>Kosongkan Draft</strong> hingga hanya tersisa satu vendor.
+    </div>
+  <?php endif; ?>
+
+  <?php if ($hasInactiveDraftItems): ?>
+    <div class="c-card c-card--error" role="alert" style="margin-bottom:var(--space-md); padding:0.75rem 1rem;">
+      <strong>Perhatian:</strong> Draft berisi produk berstatus nonaktif. Hapus item nonaktif dari draft sebelum menerbitkan pengadaan.
+    </div>
+  <?php endif; ?>
+
   <?php if (empty($_SESSION['draft_pengadaan'])): ?>
     <div style="text-align: center; padding: 2rem; color: var(--color-muted);">
       <p style="margin: 0; font-size: 1.05rem;">Belum ada barang di draft.</p>
-      <small>Tambahkan produk di atas untuk membuat pesanan.</small>
+      <small>Pilih satu vendor dan tambahkan barang melalui formulir di atas.</small>
     </div>
   <?php else: ?>
+    <?php $colSpanSummary = $hasMixedLegacyVendors ? 5 : 4; ?>
     <div class="table-responsive" style="margin-top: var(--space-sm);">
       <table class="c-table">
         <thead>
           <tr>
             <th>No</th>
-            <th>Vendor Tujuan</th>
+            <?php if ($hasMixedLegacyVendors): ?>
+              <th>Vendor Tujuan</th>
+            <?php endif; ?>
             <th>Nama Barang</th>
             <th style="text-align:right;">Harga Satuan</th>
             <th style="text-align:center;">Jumlah (Qty)</th>
@@ -259,15 +431,20 @@ $preselectedBarang = (int)($_GET['idbarang'] ?? ($barangs[0]['idbarang'] ?? 0));
           </tr>
         </thead>
         <tbody>
-          <?php
-          $draftTotal = 0;
-          foreach ($_SESSION['draft_pengadaan'] as $idx => $it):
-            $draftTotal += $it['subtotal'];
+          <?php foreach ($_SESSION['draft_pengadaan'] as $idx => $it):
+            $isInactiveDraft = isset($inactiveDraftIds[(int)$it['barang_id']]);
           ?>
-            <tr>
+            <tr class="<?= $isInactiveDraft ? 'row-inactive' : '' ?>">
               <td class="mono"><?= $idx + 1 ?></td>
-              <td><strong><?= htmlspecialchars($it['nama_vendor']) ?></strong></td>
-              <td><?= htmlspecialchars($it['nama_barang']) ?></td>
+              <?php if ($hasMixedLegacyVendors): ?>
+                <td><strong><?= htmlspecialchars($it['nama_vendor']) ?></strong></td>
+              <?php endif; ?>
+              <td>
+                <?= htmlspecialchars($it['nama_barang']) ?>
+                <?php if ($isInactiveDraft): ?>
+                  <span class="mono badge badge-outflow" style="margin-left:0.35rem;">Nonaktif</span>
+                <?php endif; ?>
+              </td>
               <td class="mono" style="text-align:right;"><?= formatRupiah($it['harga_satuan']) ?></td>
               <td class="mono" style="text-align:center;"><strong><?= $it['jumlah'] ?></strong> <?= htmlspecialchars($it['nama_satuan']) ?></td>
               <td class="mono" style="text-align:right;"><strong><?= formatRupiah($it['subtotal']) ?></strong></td>
@@ -280,9 +457,19 @@ $preselectedBarang = (int)($_GET['idbarang'] ?? ($barangs[0]['idbarang'] ?? 0));
           <?php endforeach; ?>
         </tbody>
         <tfoot>
-          <tr style="background: var(--color-paper-2); font-weight: bold;">
-            <td colspan="5" style="text-align: right;">Total Estimasi Pembelian (Sebelum PPN):</td>
-            <td class="mono" style="text-align: right;"><?= formatRupiah($draftTotal) ?></td>
+          <tr style="background: var(--color-paper-2);">
+            <td colspan="<?= $colSpanSummary ?>" style="text-align: right; font-weight: 700;">Subtotal Estimasi Pembelian:</td>
+            <td class="mono" style="text-align: right; font-weight: 700;"><?= formatRupiah($draftTotal) ?></td>
+            <td></td>
+          </tr>
+          <tr style="background: var(--color-paper-2);">
+            <td colspan="<?= $colSpanSummary ?>" style="text-align: right; font-weight: 700;">Estimasi PPN (11%):</td>
+            <td class="mono" style="text-align: right; font-weight: 700;"><?= formatRupiah($draftPpn) ?></td>
+            <td></td>
+          </tr>
+          <tr style="background: var(--color-accent); color: var(--color-ink); font-weight: 800;">
+            <td colspan="<?= $colSpanSummary ?>" style="text-align: right;">Total Estimasi Pengadaan (+PPN 11%):</td>
+            <td class="mono" style="text-align: right; font-size: 0.95rem;"><?= formatRupiah($draftGrandTotal) ?></td>
             <td></td>
           </tr>
         </tfoot>
@@ -295,7 +482,7 @@ $preselectedBarang = (int)($_GET['idbarang'] ?? ($barangs[0]['idbarang'] ?? 0));
       </a>
       <form method="POST" action="pengadaan.php" style="margin: 0;">
         <input type="hidden" name="action" value="submit_pengadaan">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary" <?= ($hasMixedLegacyVendors || $hasInactiveDraftItems) ? 'disabled' : '' ?>>
           Terbitkan Pengadaan
         </button>
       </form>
@@ -317,13 +504,14 @@ $preselectedBarang = (int)($_GET['idbarang'] ?? ($barangs[0]['idbarang'] ?? 0));
           <th>Vendor</th>
           <th>Rincian Barang</th>
           <th>Status Pengiriman</th>
-          <th>Total Biaya (+PPN)</th>
+          <th style="text-align:right;">Subtotal &amp; PPN (11%)</th>
+          <th style="text-align:right;">Total Biaya</th>
           <th style="text-align:center;">Tindakan</th>
         </tr>
       </thead>
       <tbody>
         <?php if (empty($poList)): ?>
-          <tr><td colspan="7" style="text-align:center; padding:1.5rem;">Belum ada riwayat transaksi pengadaan.</td></tr>
+          <tr><td colspan="8" style="text-align:center; padding:1.5rem;">Belum ada riwayat transaksi pengadaan.</td></tr>
         <?php else: ?>
           <?php foreach ($poList as $po): ?>
             <tr>
@@ -342,7 +530,11 @@ $preselectedBarang = (int)($_GET['idbarang'] ?? ($barangs[0]['idbarang'] ?? 0));
                   <span class="mono badge badge-pending">Menunggu Kedatangan</span>
                 <?php endif; ?>
               </td>
-              <td class="mono"><strong><?= formatRupiah($po['total_nilai']) ?></strong></td>
+              <td class="mono" style="text-align:right; white-space:nowrap;">
+                <div><?= formatRupiah($po['subtotal_nilai']) ?></div>
+                <div style="font-size:0.74rem; color:var(--color-muted);">PPN 11%: <?= formatRupiah($po['ppn']) ?></div>
+              </td>
+              <td class="mono" style="text-align:right; white-space:nowrap;"><strong><?= formatRupiah($po['total_nilai']) ?></strong></td>
               <td style="text-align:center;">
                 <?php if ($po['status'] === 'P'): ?>
                   <div class="btn-row-group">

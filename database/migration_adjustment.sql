@@ -47,6 +47,41 @@ ALTER TABLE detail_penjualan MODIFY iddetail_penjualan BIGINT AUTO_INCREMENT;
 ALTER TABLE retur MODIFY idretur BIGINT AUTO_INCREMENT;
 ALTER TABLE detail_retur MODIFY iddetail_retur INT AUTO_INCREMENT;
 
+-- 2b. Sinkronkan counter AUTO_INCREMENT ke MAX(id) + 1 agar tidak bentrok (Error 1062)
+DROP PROCEDURE IF EXISTS sp_sync_auto_increment;
+DELIMITER $$
+CREATE PROCEDURE sp_sync_auto_increment(IN p_table VARCHAR(64), IN p_pk VARCHAR(64))
+BEGIN
+    SET @sql_max = CONCAT('SELECT IFNULL(MAX(`', p_pk, '`), 0) + 1 INTO @next_ai FROM `', p_table, '`');
+    PREPARE stmt_max FROM @sql_max;
+    EXECUTE stmt_max;
+    DEALLOCATE PREPARE stmt_max;
+
+    SET @sql_ai = CONCAT('ALTER TABLE `', p_table, '` AUTO_INCREMENT = ', @next_ai);
+    PREPARE stmt_ai FROM @sql_ai;
+    EXECUTE stmt_ai;
+    DEALLOCATE PREPARE stmt_ai;
+END$$
+DELIMITER ;
+
+CALL sp_sync_auto_increment('satuan', 'idsatuan');
+CALL sp_sync_auto_increment('vendor', 'idvendor');
+CALL sp_sync_auto_increment('role', 'idrole');
+CALL sp_sync_auto_increment('user', 'iduser');
+CALL sp_sync_auto_increment('barang', 'idbarang');
+CALL sp_sync_auto_increment('kartu_stok', 'idkartu_stok');
+CALL sp_sync_auto_increment('margin_penjualan', 'idmargin_penjualan');
+CALL sp_sync_auto_increment('pengadaan', 'idpengadaan');
+CALL sp_sync_auto_increment('detail_pengadaan', 'iddetail_pengadaan');
+CALL sp_sync_auto_increment('penerimaan', 'idpenerimaan');
+CALL sp_sync_auto_increment('detail_penerimaan', 'iddetail_penerimaan');
+CALL sp_sync_auto_increment('retur', 'idretur');
+CALL sp_sync_auto_increment('detail_retur', 'iddetail_retur');
+CALL sp_sync_auto_increment('penjualan', 'idpenjualan');
+CALL sp_sync_auto_increment('detail_penjualan', 'iddetail_penjualan');
+
+DROP PROCEDURE IF EXISTS sp_sync_auto_increment;
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- 3. Hapus seluruh Trigger BEFORE INSERT (karena digantikan oleh native AUTO_INCREMENT)

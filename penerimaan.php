@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         try {
             $pdo->beginTransaction();
 
-            $check = $pdo->prepare("SELECT * FROM pengadaan WHERE idpengadaan = ? AND status = 'P'");
+            $check = $pdo->prepare("SELECT id AS idpengadaan, `tanggal pengadaan` AS timestamp, `id user` AS user_iduser, status, `id vendor` AS vendor_idvendor, `subtotal nilai` AS subtotal_nilai, ppn, `total nilai` AS total_nilai FROM v_pengadaan WHERE id = ? AND status = 'P'");
             $check->execute([$idpengadaan]);
             $po = $check->fetch();
 
@@ -25,7 +25,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 throw new Exception("Pengadaan #{$idpengadaan} tidak ditemukan atau sudah selesai diterima (status S).");
             }
 
-            $detPoStmt = $pdo->prepare("SELECT * FROM detail_pengadaan WHERE idpengadaan = ?");
+            $detPoStmt = $pdo->prepare("
+                SELECT vd.id AS iddetail_pengadaan, vd.`harga satuan` AS harga_satuan, vd.jumlah, vd.`sub total` AS sub_total,
+                       vd.sisa, vd.`id barang` AS idbarang, vd.`id pengadaan` AS idpengadaan,
+                       vb.nama AS nama_barang, vb.harga AS harga_master_barang, vb.status AS barang_status
+                FROM v_detail_pengadaan vd
+                LEFT JOIN v_barang vb ON vd.`id barang` = vb.id
+                WHERE vd.`id pengadaan` = ?
+            ");
             $detPoStmt->execute([$idpengadaan]);
             $existingDetails = [];
             foreach ($detPoStmt->fetchAll() as $d) {
@@ -61,12 +68,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     continue;
                 }
 
+                if ((int)($curDetail['barang_status'] ?? 0) !== 1) {
+                    $namaBrg = $curDetail['nama_barang'] ?? ('#' . $curDetail['idbarang']);
+                    throw new Exception("Produk '{$namaBrg}' berstatus nonaktif dan tidak dapat diterima ke gudang.");
+                }
+
                 if ($qty > $curSisa) {
                     throw new Exception("Jumlah terima ({$qty}) melebihi sisa pesanan ({$curSisa}) untuk barang ID #{$curDetail['idbarang']}.");
                 }
 
                 if ($hargaTerima <= 0) {
-                    $hargaTerima = (int)$curDetail['harga_satuan'];
+                    $hargaMaster = (int)($curDetail['harga_master_barang'] ?? 0);
+                    $hargaTerima = $hargaMaster > 0 ? $hargaMaster : (int)$curDetail['harga_satuan'];
                 }
 
                 $subtotalTerima = $qty * $hargaTerima;
@@ -79,17 +92,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     $subtotalTerima
                 ]);
 
-                // Cegah pengurangan ganda bila trigger trg_kartu_stok_penerimaan sudah memotong sisa.
-                $sisaDbSekarang = (int)$pdo->query("SELECT sisa FROM detail_pengadaan WHERE iddetail_pengadaan = {$iddetail}")->fetchColumn();
+                $sisaDbSekarang = (int)$pdo->query("SELECT sisa FROM v_detail_pengadaan WHERE id = {$iddetail}")->fetchColumn();
                 if ($sisaDbSekarang === $curSisa) {
                     $stmtUpdateSisa->execute([$qty, $iddetail]);
                 }
 
-                // Harga faktur aktual baru memengaruhi harga master barang setelah penerimaan dicatat.
                 $stmtUpdateHargaBarang->execute([$hargaTerima, $curDetail['idbarang']]);
 
-                // Fallback kartu stok bila trigger database belum terpasang.
-                $cekTriggerKS = $pdo->query("SELECT 1 FROM kartu_stok WHERE idtransaksi = {$idpenerimaan} AND idbarang = {$curDetail['idbarang']} AND jenis_transaksi = 'M'")->fetch();
+                $cekTriggerKS = $pdo->query("SELECT 1 FROM v_kartu_stok WHERE `id transaksi` = {$idpenerimaan} AND `id barang` = {$curDetail['idbarang']} AND `jenis transaksi` = 'M'")->fetch();
                 if (!$cekTriggerKS) {
                     $stokLama = getItemCurrentStock($pdo, $curDetail['idbarang']);
                     $stokBaru = $stokLama + $qty;
@@ -105,7 +115,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 throw new Exception("Masukkan minimal 1 barang dengan jumlah diterima lebih dari 0.");
             }
 
-            $cekSisaStmt = $pdo->prepare("SELECT IFNULL(SUM(sisa), 0) FROM detail_pengadaan WHERE idpengadaan = ?");
+            $cekSisaStmt = $pdo->prepare("SELECT IFNULL(SUM(sisa), 0) FROM v_detail_pengadaan WHERE `id pengadaan` = ?");
             $cekSisaStmt->execute([$idpengadaan]);
             $sisaSeluruhnya = (int)$cekSisaStmt->fetchColumn();
 
@@ -113,7 +123,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $pdo->prepare("UPDATE pengadaan SET status = 'S' WHERE idpengadaan = ?")->execute([$idpengadaan]);
                 $statusMsg = "Pengadaan #{$idpengadaan} selesai (Status S).";
             } else {
-                // Status tetap P selama masih ada sisa unit yang belum diterima.
                 $pdo->prepare("UPDATE pengadaan SET status = 'P' WHERE idpengadaan = ?")->execute([$idpengadaan]);
                 $statusMsg = "Pengadaan #{$idpengadaan} masih memiliki sisa {$sisaSeluruhnya} unit.";
             }
@@ -132,40 +141,46 @@ include __DIR__ . '/includes/header.php';
 include __DIR__ . '/includes/sidebar.php';
 
 $pendingPOs = $pdo->query("
-    SELECT p.*, v.nama_vendor, u.username,
-           GROUP_CONCAT(CONCAT(b.nama, ' (Sisa: ', IFNULL(d.sisa, d.jumlah), ' ', IFNULL(s.nama_satuan, 'Unit'), ')') SEPARATOR '<br>') AS rincian_sisa,
-           SUM(IFNULL(d.sisa, d.jumlah)) AS total_sisa
-    FROM pengadaan p
-    LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor
-    LEFT JOIN user u ON p.user_iduser = u.iduser
-    LEFT JOIN detail_pengadaan d ON p.idpengadaan = d.idpengadaan
-    LEFT JOIN barang b ON d.idbarang = b.idbarang
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-    WHERE p.status = 'P'
-    GROUP BY p.idpengadaan
+    SELECT vp.id AS idpengadaan, vp.`tanggal pengadaan` AS timestamp, vp.`id user` AS user_iduser, vp.status,
+           vp.`id vendor` AS vendor_idvendor, vp.`subtotal nilai` AS subtotal_nilai, vp.ppn, vp.`total nilai` AS total_nilai,
+           vv.nama AS nama_vendor, vu.`nama user` AS username,
+           GROUP_CONCAT(CONCAT(vb.nama, ' (Sisa: ', IFNULL(vd.sisa, vd.jumlah), ' ', IFNULL(vs.nama, 'Unit'), ')') SEPARATOR '<br>') AS rincian_sisa,
+           SUM(IFNULL(vd.sisa, vd.jumlah)) AS total_sisa
+    FROM v_pengadaan vp
+    LEFT JOIN v_vendor vv ON vp.`id vendor` = vv.id
+    LEFT JOIN v_user vu ON vp.`id user` = vu.id
+    LEFT JOIN v_detail_pengadaan vd ON vp.id = vd.`id pengadaan`
+    LEFT JOIN v_barang vb ON vd.`id barang` = vb.id
+    LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+    WHERE vp.status = 'P'
+    GROUP BY vp.id, vp.`tanggal pengadaan`, vp.`id user`, vp.status, vp.`id vendor`, vp.`subtotal nilai`, vp.ppn, vp.`total nilai`, vv.nama, vu.`nama user`
     HAVING total_sisa > 0
-    ORDER BY p.idpengadaan DESC
+    ORDER BY vp.id DESC
 ")->fetchAll();
 
 $selectedPoDetails = [];
 $selectedPoHeader = null;
 if ($autoSelectId > 0) {
     $selH = $pdo->prepare("
-        SELECT p.*, v.nama_vendor, v.badan_hukum
-        FROM pengadaan p 
-        LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor 
-        WHERE p.idpengadaan = ? AND p.status = 'P'
+        SELECT vp.id AS idpengadaan, vp.`tanggal pengadaan` AS timestamp, vp.`id user` AS user_iduser, vp.status,
+               vp.`id vendor` AS vendor_idvendor, vp.`subtotal nilai` AS subtotal_nilai, vp.ppn, vp.`total nilai` AS total_nilai,
+               vv.nama AS nama_vendor, vv.badan_hukum
+        FROM v_pengadaan vp
+        LEFT JOIN v_vendor vv ON vp.`id vendor` = vv.id
+        WHERE vp.id = ? AND vp.status = 'P'
     ");
     $selH->execute([$autoSelectId]);
     $selectedPoHeader = $selH->fetch();
 
     if ($selectedPoHeader) {
         $selD = $pdo->prepare("
-            SELECT d.*, b.nama AS nama_barang, b.harga AS harga_master_barang, s.nama_satuan
-            FROM detail_pengadaan d
-            LEFT JOIN barang b ON d.idbarang = b.idbarang
-            LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-            WHERE d.idpengadaan = ? AND (d.sisa > 0 OR d.sisa IS NULL)
+            SELECT vd.id AS iddetail_pengadaan, vd.`harga satuan` AS harga_satuan, vd.jumlah, vd.`sub total` AS sub_total,
+                   vd.sisa, vd.`id barang` AS idbarang, vd.`id pengadaan` AS idpengadaan,
+                   vb.nama AS nama_barang, vb.harga AS harga_master_barang, vb.status AS barang_status, vs.nama AS nama_satuan
+            FROM v_detail_pengadaan vd
+            LEFT JOIN v_barang vb ON vd.`id barang` = vb.id
+            LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+            WHERE vd.`id pengadaan` = ? AND (vd.sisa > 0 OR vd.sisa IS NULL)
         ");
         $selD->execute([$autoSelectId]);
         $selectedPoDetails = $selD->fetchAll();
@@ -173,14 +188,15 @@ if ($autoSelectId > 0) {
 }
 
 $receivedHistory = $pdo->query("
-    SELECT r.*, p.idpengadaan, v.nama_vendor, u.username,
-           (SELECT COUNT(*) FROM detail_penerimaan dp WHERE dp.idpenerimaan = r.idpenerimaan) AS item_count,
-           (SELECT IFNULL(SUM(jumlah_terima), 0) FROM detail_penerimaan dp WHERE dp.idpenerimaan = r.idpenerimaan) AS total_qty_terima
-    FROM penerimaan r
-    LEFT JOIN pengadaan p ON r.idpengadaan = p.idpengadaan
-    LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor
-    LEFT JOIN user u ON r.iduser = u.iduser
-    ORDER BY r.idpenerimaan DESC LIMIT 15
+    SELECT vr.id AS idpenerimaan, vr.`tanggal penerimaan` AS created_at, vr.status, vr.`id pengadaan` AS idpengadaan, vr.`id user` AS iduser,
+           vv.nama AS nama_vendor, vu.`nama user` AS username,
+           (SELECT COUNT(*) FROM v_detail_penerimaan vdp WHERE vdp.`id penerimaan` = vr.id) AS item_count,
+           (SELECT IFNULL(SUM(vdp.`jumlah terima`), 0) FROM v_detail_penerimaan vdp WHERE vdp.`id penerimaan` = vr.id) AS total_qty_terima
+    FROM v_penerimaan vr
+    LEFT JOIN v_pengadaan vp ON vr.`id pengadaan` = vp.id
+    LEFT JOIN v_vendor vv ON vp.`id vendor` = vv.id
+    LEFT JOIN v_user vu ON vr.`id user` = vu.id
+    ORDER BY vr.id DESC LIMIT 15
 ")->fetchAll();
 ?>
 
@@ -202,6 +218,17 @@ $receivedHistory = $pdo->query("
 <?php endif; ?>
 
 <?php if ($selectedPoHeader && !empty($selectedPoDetails)): ?>
+  <?php
+  $hasActiveReceivableItems = false;
+  $hasInactivePoItems = false;
+  foreach ($selectedPoDetails as $itCheck) {
+      if ((int)($itCheck['barang_status'] ?? 1) === 1) {
+          $hasActiveReceivableItems = true;
+      } else {
+          $hasInactivePoItems = true;
+      }
+  }
+  ?>
   <div class="c-card c-card--paper2" style="margin-bottom: var(--space-xl); border: 2px solid var(--color-ink);">
     <div class="c-card-header">
       <div>
@@ -211,19 +238,25 @@ $receivedHistory = $pdo->query("
       <a href="penerimaan.php" class="btn btn-sm btn-secondary">Tutup</a>
     </div>
 
+    <?php if ($hasInactivePoItems): ?>
+      <div class="c-card c-card--error" role="alert" style="margin-bottom:var(--space-md); padding:0.75rem 1rem;">
+        <strong>Perhatian:</strong> Item bertanda <strong>Nonaktif</strong> tidak dapat diterima sebelum diaktifkan kembali di menu Produk.
+      </div>
+    <?php endif; ?>
+
     <form method="POST" action="penerimaan.php">
       <input type="hidden" name="action" value="proses_penerimaan">
       <input type="hidden" name="idpengadaan" value="<?= $selectedPoHeader['idpengadaan'] ?>">
 
       <div class="table-responsive" style="margin-top: var(--space-sm);">
-        <table class="c-table">
+        <table class="c-table c-table--form">
           <thead>
             <tr>
               <th>Produk</th>
               <th style="text-align:center;">Dipesan</th>
               <th style="text-align:center;">Sisa</th>
-              <th style="min-width: 150px;">Jumlah Diterima</th>
-              <th style="min-width: 190px;">Harga Beli Aktual (Rp)</th>
+              <th style="min-width: 110px;">Jumlah Diterima</th>
+              <th style="min-width: 135px;">Harga Beli Aktual (Rp)</th>
               <th style="text-align:right;">Subtotal Terima</th>
             </tr>
           </thead>
@@ -231,12 +264,19 @@ $receivedHistory = $pdo->query("
             <?php foreach ($selectedPoDetails as $it):
               $sisaIt = isset($it['sisa']) ? (int)$it['sisa'] : (int)$it['jumlah'];
               $detId = (int)$it['iddetail_pengadaan'];
+              $isItemActive = ((int)($it['barang_status'] ?? 1) === 1);
+              $defaultQty = $isItemActive ? $sisaIt : 0;
+              $hargaMasterDefault = ((int)($it['harga_master_barang'] ?? 0) > 0) ? (int)$it['harga_master_barang'] : (int)$it['harga_satuan'];
             ?>
-              <tr>
+              <tr class="<?= !$isItemActive ? 'row-inactive' : '' ?>">
                 <td>
                   <strong><?= htmlspecialchars($it['nama_barang']) ?></strong>
-                  <div class="mono" style="font-size:0.75rem; color:var(--color-muted);">
-                    PO: <?= formatRupiah($it['harga_satuan']) ?> | Master: <?= formatRupiah($it['harga_master_barang']) ?>
+                  <?php if (!$isItemActive): ?>
+                    <span class="mono badge badge-outflow" style="margin-left:0.35rem;">Nonaktif</span>
+                  <?php endif; ?>
+                  <div style="font-family:var(--font-label); font-size:0.75rem; letter-spacing:0.02em; color:var(--color-muted); line-height:1.5; margin-top:0.2rem; white-space:nowrap;">
+                    <div>Harga Pesan: <?= formatRupiah($it['harga_satuan']) ?></div>
+                    <div>Harga Aktual: <?= formatRupiah($it['harga_master_barang']) ?></div>
                   </div>
                 </td>
                 <td class="mono" style="text-align:center;"><?= $it['jumlah'] ?> <?= htmlspecialchars($it['nama_satuan'] ?? 'Unit') ?></td>
@@ -246,27 +286,29 @@ $receivedHistory = $pdo->query("
                          id="qty-terima-<?= $detId ?>"
                          name="terima[<?= $detId ?>][jumlah]"
                          class="form-control mono inp-qty"
-                         value="<?= $sisaIt ?>"
+                         value="<?= $defaultQty ?>"
                          min="0"
-                         max="<?= $sisaIt ?>"
+                         max="<?= $isItemActive ? $sisaIt : 0 ?>"
                          data-id="<?= $detId ?>"
                          aria-label="Jumlah diterima untuk <?= htmlspecialchars($it['nama_barang']) ?>"
-                         required>
-                  <small style="color:var(--color-muted);">Maks: <?= $sisaIt ?></small>
+                         <?= !$isItemActive ? 'disabled' : 'required' ?>>
+                  <small style="color:var(--color-muted);">
+                    <?= $isItemActive ? "Maks: {$sisaIt}" : 'Nonaktif (terkunci 0)' ?>
+                  </small>
                 </td>
                 <td>
                   <input type="number"
                          id="harga-terima-<?= $detId ?>"
                          name="terima[<?= $detId ?>][harga]"
                          class="form-control mono inp-harga"
-                         value="<?= $it['harga_satuan'] ?>"
+                         value="<?= $hargaMasterDefault ?>"
                          min="100"
                          data-id="<?= $detId ?>"
                          aria-label="Harga beli aktual untuk <?= htmlspecialchars($it['nama_barang']) ?>"
-                         required>
+                         <?= !$isItemActive ? 'disabled' : 'required' ?>>
                 </td>
                 <td class="mono" style="text-align:right; font-weight:bold;" id="subtotal-display-<?= $detId ?>">
-                  <?= formatRupiah($sisaIt * $it['harga_satuan']) ?>
+                  <?= formatRupiah($defaultQty * $hargaMasterDefault) ?>
                 </td>
               </tr>
             <?php endforeach; ?>
@@ -275,7 +317,7 @@ $receivedHistory = $pdo->query("
       </div>
 
       <div style="display:flex; justify-content:flex-end; align-items:center; margin-top:var(--space-md); padding-top:var(--space-md); border-top:1px solid var(--color-ink-2);">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary" <?= !$hasActiveReceivableItems ? 'disabled' : '' ?>>
           Simpan Penerimaan
         </button>
       </div>

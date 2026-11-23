@@ -29,12 +29,12 @@ if (isset($roleMapping[$role])) {
     $_SESSION['role'] = $role;
 } else {
     try {
-        $stmtRole = $pdo->prepare("SELECT idrole, nama_role FROM role WHERE nama_role = ?");
+        $stmtRole = $pdo->prepare("SELECT id AS idrole, nama AS nama_role FROM v_role WHERE nama = ?");
         $stmtRole->execute([$role]);
         $roleData = $stmtRole->fetch();
 
         if ($roleData) {
-            $stmtUser = $pdo->prepare("SELECT iduser, username, idrole FROM user WHERE idrole = ? ORDER BY iduser ASC LIMIT 1");
+            $stmtUser = $pdo->prepare("SELECT id AS iduser, `nama user` AS username, `id role` AS idrole FROM v_user WHERE `id role` = ? ORDER BY id ASC LIMIT 1");
             $stmtUser->execute([$roleData['idrole']]);
             $userData = $stmtUser->fetch();
 

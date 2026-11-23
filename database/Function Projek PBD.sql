@@ -18,6 +18,8 @@ DELIMITER ;
 SELECT idbarang, nama, fn_cek_stok(idbarang) AS sisa_stok
 FROM barang;
 
+-- ------------
+
 DELIMITER $$
 CREATE FUNCTION fn_hitung_ppn(p_subtotal int)
 RETURNS int
