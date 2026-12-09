@@ -194,22 +194,79 @@ include __DIR__ . '/includes/sidebar.php';
 $vendors = $pdo->query("SELECT id AS idvendor, nama AS nama_vendor, badan_hukum, status FROM v_vendor WHERE status = 'A' ORDER BY nama ASC")->fetchAll();
 $barangs = $pdo->query("SELECT vb.id AS idbarang, vb.jenis, vb.nama, vb.`id satuan` AS idsatuan, vb.status, vb.harga, vs.nama AS nama_satuan FROM v_barang vb LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id WHERE vb.status = 1 ORDER BY vb.nama ASC")->fetchAll();
 
-$poList = $pdo->query("
-    SELECT vp.id AS idpengadaan, vp.`tanggal pengadaan` AS timestamp, vp.`id user` AS user_iduser, vp.status,
-           vp.`id vendor` AS vendor_idvendor, vp.`subtotal nilai` AS subtotal_nilai, vp.ppn, vp.`total nilai` AS total_nilai,
-           vv.nama AS nama_vendor, vu.`nama user` AS username,
-           GROUP_CONCAT(CONCAT(vb.nama, ' (', vd.jumlah, ' ', IFNULL(vs.nama, 'Unit'), ')') SEPARATOR '<br>') AS rincian_barang,
-           SUM(IFNULL(vd.jumlah, 0)) AS total_pesan,
-           SUM(IFNULL(vd.sisa, vd.jumlah)) AS total_sisa
-    FROM v_pengadaan vp
-    LEFT JOIN v_vendor vv ON vp.`id vendor` = vv.id
-    LEFT JOIN v_user vu ON vp.`id user` = vu.id
-    LEFT JOIN v_detail_pengadaan vd ON vp.id = vd.`id pengadaan`
-    LEFT JOIN v_barang vb ON vd.`id barang` = vb.id
-    LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
-    GROUP BY vp.id, vp.`tanggal pengadaan`, vp.`id user`, vp.status, vp.`id vendor`, vp.`subtotal nilai`, vp.ppn, vp.`total nilai`, vv.nama, vu.`nama user`
-    ORDER BY vp.id DESC
-")->fetchAll();
+function groupPengadaanStatusRows(array $spRows): array
+{
+    $grouped = [];
+    foreach ($spRows as $row) {
+        $idPo = (int)$row['idpengadaan'];
+        if (!isset($grouped[$idPo])) {
+            $grouped[$idPo] = [
+                'idpengadaan'    => $idPo,
+                'timestamp'      => $row['timestamp'],
+                'status'         => $row['status'],
+                'subtotal_nilai' => $row['subtotal_nilai'],
+                'ppn'            => $row['ppn'],
+                'total_nilai'    => $row['total_nilai'],
+                'nama_vendor'    => $row['nama_vendor'],
+                'username'       => $row['username'],
+                'items'          => [],
+                'total_pesan'    => 0,
+                'total_sisa'     => 0,
+            ];
+        }
+        if (!empty($row['iddetail_pengadaan'])) {
+            $satuan = $row['nama_satuan'] ?: 'Unit';
+            $grouped[$idPo]['items'][] = htmlspecialchars((string)($row['nama_barang'] ?? '-'))
+                . ' (' . (int)$row['jumlah'] . ' ' . htmlspecialchars((string)$satuan) . ')';
+            $grouped[$idPo]['total_pesan'] += (int)($row['jumlah'] ?? 0);
+            $grouped[$idPo]['total_sisa'] += (int)($row['sisa'] ?? $row['jumlah'] ?? 0);
+        }
+    }
+
+    $result = [];
+    foreach ($grouped as $po) {
+        $po['rincian_barang'] = !empty($po['items']) ? implode('<br>', $po['items']) : '-';
+        unset($po['items']);
+        $result[] = $po;
+    }
+    return $result;
+}
+
+$rawStatus = strtoupper(trim($_GET['status'] ?? ''));
+$filterStatus = in_array($rawStatus, ['P', 'S'], true) ? $rawStatus : '';
+$poList = [];
+$poQueryError = '';
+
+try {
+    if ($filterStatus !== '') {
+        $stmtSp = $pdo->prepare("CALL sp_pengadaan_status(?)");
+        $stmtSp->execute([$filterStatus]);
+        $spRows = $stmtSp->fetchAll();
+        $stmtSp->closeCursor();
+        $poList = groupPengadaanStatusRows($spRows);
+    } else {
+        $poList = $pdo->query("
+            SELECT vp.id AS idpengadaan, vp.`tanggal pengadaan` AS timestamp, vp.`id user` AS user_iduser, vp.status,
+                   vp.`id vendor` AS vendor_idvendor, vp.`subtotal nilai` AS subtotal_nilai, vp.ppn, vp.`total nilai` AS total_nilai,
+                   vv.nama AS nama_vendor, vu.`nama user` AS username,
+                   GROUP_CONCAT(CONCAT(vb.nama, ' (', vd.jumlah, ' ', IFNULL(vs.nama, 'Unit'), ')') SEPARATOR '<br>') AS rincian_barang,
+                   SUM(IFNULL(vd.jumlah, 0)) AS total_pesan,
+                   SUM(IFNULL(vd.sisa, vd.jumlah)) AS total_sisa
+            FROM v_pengadaan vp
+            LEFT JOIN v_vendor vv ON vp.`id vendor` = vv.id
+            LEFT JOIN v_user vu ON vp.`id user` = vu.id
+            LEFT JOIN v_detail_pengadaan vd ON vp.id = vd.`id pengadaan`
+            LEFT JOIN v_barang vb ON vd.`id barang` = vb.id
+            LEFT JOIN v_satuan vs ON vb.`id satuan` = vs.id
+            GROUP BY vp.id, vp.`tanggal pengadaan`, vp.`id user`, vp.status, vp.`id vendor`, vp.`subtotal nilai`, vp.ppn, vp.`total nilai`, vv.nama, vu.`nama user`
+            ORDER BY vp.id DESC
+        ")->fetchAll();
+    }
+} catch (PDOException $e) {
+    $poQueryError = $filterStatus !== ''
+        ? 'Gagal memuat data pengadaan berdasarkan status. Pastikan stored procedure sp_pengadaan_status sudah dibuat di database.'
+        : 'Gagal memuat riwayat pengadaan dari database.';
+}
 
 $requestedBarang = (int)($_GET['idbarang'] ?? 0);
 $activeBarangIds = array_map(static function ($b) {
@@ -490,11 +547,26 @@ $draftGrandTotal = $draftTotal + $draftPpn;
   <?php endif; ?>
 </div>
 
-<div class="c-card">
+<div class="c-card" id="riwayat-pengadaan">
   <div class="c-card-header">
     <h2 class="c-card-title">Riwayat Pengadaan</h2>
-    <span class="mono badge badge-active"><?= count($poList) ?> Transaksi</span>
+    <span class="mono badge <?= $poQueryError !== '' ? 'badge-outflow' : 'badge-active' ?>">
+      <?= $poQueryError !== '' ? 'Gagal Memuat' : count($poList) . ' Transaksi' ?>
+    </span>
   </div>
+
+  <nav aria-label="Filter status pengadaan" class="btn-row-group" style="margin-bottom: var(--space-md);">
+    <a href="pengadaan.php#riwayat-pengadaan" class="btn btn-sm <?= $filterStatus === '' ? 'btn-primary' : 'btn-secondary' ?>"<?= $filterStatus === '' ? ' aria-current="page"' : '' ?>>Semua</a>
+    <a href="pengadaan.php?status=P#riwayat-pengadaan" class="btn btn-sm <?= $filterStatus === 'P' ? 'btn-primary' : 'btn-secondary' ?>"<?= $filterStatus === 'P' ? ' aria-current="page"' : '' ?>>Proses (P)</a>
+    <a href="pengadaan.php?status=S#riwayat-pengadaan" class="btn btn-sm <?= $filterStatus === 'S' ? 'btn-primary' : 'btn-secondary' ?>"<?= $filterStatus === 'S' ? ' aria-current="page"' : '' ?>>Selesai (S)</a>
+  </nav>
+
+  <?php if ($poQueryError !== ''): ?>
+    <div class="c-card c-card--error" role="alert" style="margin-bottom: var(--space-md);">
+      <strong>Gagal:</strong> <?= htmlspecialchars($poQueryError) ?>
+    </div>
+  <?php endif; ?>
+
   <div class="table-responsive">
     <table class="c-table">
       <thead>
@@ -511,7 +583,15 @@ $draftGrandTotal = $draftTotal + $draftPpn;
       </thead>
       <tbody>
         <?php if (empty($poList)): ?>
-          <tr><td colspan="8" style="text-align:center; padding:1.5rem;">Belum ada riwayat transaksi pengadaan.</td></tr>
+          <?php
+          $emptyPoMessage = 'Belum ada riwayat transaksi pengadaan.';
+          if ($filterStatus === 'P') {
+              $emptyPoMessage = 'Belum ada pengadaan yang berstatus Proses (P).';
+          } elseif ($filterStatus === 'S') {
+              $emptyPoMessage = 'Belum ada pengadaan yang berstatus Selesai (S).';
+          }
+          ?>
+          <tr><td colspan="8" style="text-align:center; padding:1.5rem;"><?= htmlspecialchars($emptyPoMessage) ?></td></tr>
         <?php else: ?>
           <?php foreach ($poList as $po): ?>
             <tr>
